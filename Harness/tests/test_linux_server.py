@@ -73,6 +73,33 @@ def test_separate_runtime_does_not_relax_public_file_boundary(tmp_path, monkeypa
     assert TestClient(app).get('/api/documents/Runtime/config.json').status_code == 404
 
 
+def test_external_workspace_project_deletion_through_https_proxy(tmp_path, monkeypatch):
+    root = tmp_path / 'workspace'
+    origin = 'https://printlab.home.wt'
+    initialize(root, PRINTLAB_STUDIO_URL=origin)
+    monkeypatch.setattr(core, 'ROOT', root)
+    assert not (root / 'Runtime').is_symlink()
+    assert not (root / 'Harness').exists()
+    keep = core.new_project('Keep')
+    target = core.new_project('Disposable deletion fixture')
+    target_path = core.project_path(target['id'])
+    configuration = (root / 'Runtime/config.json').read_bytes()
+    # NPM terminates HTTPS and forwards HTTP with the original Host header.
+    client = TestClient(app, base_url='http://printlab.home.wt')
+    session = client.get('/api/prepared/session', headers={'Origin': origin})
+    assert 'Secure' in session.headers['set-cookie']
+    headers = {'Origin': origin, 'X-PrintLab-CSRF': session.json()['csrf_token'],
+               'Cookie': 'printlab_session=' + session.cookies['printlab_session']}
+    response = client.request('DELETE', '/api/projects/' + target['id'],
+                              headers=headers, json={'confirm_id': target['id']})
+    assert response.status_code == 200, response.text
+    assert response.json() == {'deleted': True, 'project_id': target['id']}
+    assert not target_path.exists()
+    assert core.project_path(keep['id']).is_dir()
+    assert (root / 'Runtime/config.json').read_bytes() == configuration
+    assert int(core.new_project('Next')['id'][1:]) > int(target['id'][1:])
+
+
 def test_https_proxy_origin_and_secure_cookie_without_trusting_forwarded_headers(tmp_path, monkeypatch):
     monkeypatch.setattr(core, 'ROOT', tmp_path)
     core.write_json(tmp_path / 'Runtime/config.json', {'studio_url': 'https://printlab.home.wt'})
