@@ -19,3 +19,10 @@ Mac 和 Windows 使用同一队列接口实现。候选版云端结果、真实�
 ## v0.4.2 Mac 窗口控制
 
 通用窗口发现、恢复、切片预览和发送准备不依赖 AMS 或 X2D 配置。本机中文 Studio 02.08.02.61 验证了 A1 测试文件的准备对话框与遮挡拒绝，以及独立 X2D 预览；五种机型重新完成离线切片。A1 准备页现场连接的是本机 X2D，Studio 正确阻止了机型不符，因此这不是 A1 设备或 Ext 最终发送验证。报告者 M1 / macOS15.6.1 的复验仍待完成。
+
+## Linux fork: A2L and external spool
+
+The fork adds A2L and single-nozzle external feeding to the queue adapter.
+See [EXTERNAL_SPOOL.md](EXTERNAL_SPOOL.md) for exact scope, local dependency
+extensions and the remaining physical acceptance steps. Earlier AMS-only scope
+statements describe the upstream baseline, not this fork.

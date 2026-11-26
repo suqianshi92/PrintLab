@@ -94,7 +94,7 @@ def _bindings(job, rows):
         def mapped(key, fallback=None):
             values = mapping.get(key, [])
             return values[index] if isinstance(values, list) and index < len(values) else fallback
-        result.append({'filament_id': fid, 'slot': slots[index], 'slot_label': slot_label(slots[index]),
+        result.append({'filament_id': fid, 'slot': slots[index], 'slot_label': '外挂单卷' if mapping.get('use_ams') is False else slot_label(slots[index]),
             'extruder': extruders[index], 'required_grams': row['used_g'],
             'material': mapped('filament_types', row.get('type')),
             'series': mapped('filament_series', mapping.get('material') or row.get('type')),
@@ -345,7 +345,7 @@ def check(pid, jid, *, client=None, inspector=None):
         if isinstance(status, dict):
             age = bambuddy.telemetry_age(status)
             fresh = status.get('connected') is True and age is not None and -5 <= age <= 30
-            record('freshness', '状态新鲜度', fresh, '设备已连接，AMS报告在30秒内', '设备离线，或状态超过30秒/时间未知')
+            record('freshness', '状态新鲜度', fresh, '设备已连接，设备报告在30秒内', '设备离线，或状态超过30秒/时间未知')
             record('identity', '目标设备', status.get('id') == job.get('printer_id'), '设备编号与打印包一致', '设备编号不匹配，不能打印')
             record('idle', '设备空闲', status.get('state') in {'IDLE', 'FINISH'}, '设备空闲或已结束上一盘', '设备正在工作、暂停或故障中，请等待或处理')
             record('diagnostics', '设备故障', not status.get('hms_errors'), '没有活动故障报告', '设备有活动故障，请先处理')
@@ -372,12 +372,23 @@ def check(pid, jid, *, client=None, inspector=None):
                 nozzle_ok = nozzle_ok and expected_types == actual_types and all(actual_types)
                 record('nozzles', '喷嘴规格', nozzle_ok, '实际喷嘴直径和类型与切片一致', '实际喷嘴规格未知或不符')
                 def quantity():
+                    from . import feeding
+                    if feeding.is_external(job['mapping']):
+                        record = feeding.bound_record(job['mapping'], job.get('printer_id'), job.get('sliced_printer_model'))
+                        return [{**b, 'sufficient': None, 'estimated_available_grams': None,
+                                 'quantity_basis': 'unknown', 'inventory_id': record.get('inventory_id'),
+                                 'message': '外挂余量未知；请确认料卷足以完成本次打印，不把库存估算当实测值',
+                                 'measured': False} for b in bindings]
                     assignments, spools = client.get('inventory/assignments'), client.get('inventory/spools')
                     if not isinstance(assignments, list) or not isinstance(spools, list):
                         raise core.WorkflowError('库存返回格式不正确')
                     return quantity_checks(bindings, status, assignments, spools)
                 quantities = probe('inventory', '当前料卷身份', quantity, '已读取实际料卷绑定', '无法读取当前料卷绑定和卷重') or []
-                record('quantity', '耗材余量', bool(quantities) and all(q['sufficient'] for q in quantities), '各料位预计余量足够，已留10%且至少10克余量', '部分耗材不足或余量未知，请查看材料明细')
+                if job['mapping'].get('use_ams') is False and quantities:
+                    checks.append({'id': 'quantity', 'label': '外挂耗材余量', 'status': 'warning',
+                                   'message': '实际余量未知；开始前请核对本盘预计用量与当前料卷'})
+                else:
+                    record('quantity', '耗材余量', bool(quantities) and all(q['sufficient'] for q in quantities), '各料位预计余量足够，已留10%且至少10克余量', '部分耗材不足或余量未知，请查看材料明细')
             else:
                 record('route', '颜色、材料与供料路线', False, '', '文件或实时数据未通过，无法核验供料')
                 record('quantity', '耗材余量', False, '', '实时数据不足，无法核验余量')
@@ -405,4 +416,4 @@ def check(pid, jid, *, client=None, inspector=None):
                           'message': '需由发送适配器另行核验可用性；此结果不代表已能独立发送'},
             'device': {k: (status or {}).get(k) for k in ('id', 'name', 'state', 'current_print')},
             'plate_confirmation_required': True, 'executed': False, 'automatic_start': False,
-            'quantity_note': '余量按设备百分比和当前绑定料卷的标称克重估计，可能滞后；不是实称值。'}
+            'quantity_note': '外挂料卷的装料身份来自用户确认；实际余量未知，请核对预计用量。' if job.get('mapping', {}).get('use_ams') is False else '余量按设备百分比和当前绑定料卷的标称克重估计，可能滞后；不是实称值。'}

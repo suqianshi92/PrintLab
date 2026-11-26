@@ -10,6 +10,12 @@ def capability(report):
     job = core.read_json(core.job_path(pid, jid) / 'job.json')
     blockers.extend(dispatch_plan.queue_adapter_issues(
         job.get('sliced_printer_model'), job.get('mapping', {}).get('use_ams')))
+    if job.get('mapping', {}).get('use_ams') is False:
+        from . import feeding
+        try:
+            feeding.bound_record(job['mapping'], job.get('printer_id'), job.get('sliced_printer_model'))
+        except core.WorkflowError:
+            blockers.append('外挂单卷尚未绑定当前已确认装料，请重新准备任务')
     if job.get('mapping', {}).get('transport') != 'bambuddy_queue':
         blockers.append('任务尚未明确绑定 Bambuddy 队列通道')
     if report.get('device', {}).get('state') != 'IDLE':

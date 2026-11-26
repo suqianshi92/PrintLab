@@ -73,7 +73,7 @@ def build_helper():
     """Build and install a dedicated local app; never requests privacy permission."""
     if sys.platform != "darwin":
         raise core.WorkflowError("发送助手构建需要 macOS。Windows 使用 docs/WINDOWS.md 中的官方 Studio 流程。")
-    source = core.ROOT / 'Harness/macos/StudioBridge.swift'
+    source = core.SOURCE_ROOT / 'Harness/macos/StudioBridge.swift'
     build_root = core.ROOT / 'Runtime/macos-build'
     build_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='studio-bridge-build-', dir=build_root) as temporary:
@@ -86,7 +86,7 @@ def build_helper():
               'CFBundleExecutable':'StudioBridge','CFBundlePackageType':'APPL','CFBundleShortVersionString':'1.0',
               'CFBundleVersion':'1','LSMinimumSystemVersion':'14.0','LSUIElement':True,'NSHighResolutionCapable':True,
               'NSPrincipalClass':'NSApplication','NSHumanReadableCopyright':'PrintLab 本机发送桥，不包含账号或打印机凭据'}
-        icon=core.ROOT/'Harness/macos/Assets/PrintLab.icns'
+        icon=core.SOURCE_ROOT/'Harness/macos/Assets/PrintLab.icns'
         if icon.is_file():
             shutil.copy2(icon,resources/'PrintLab.icns');info['CFBundleIconFile']='PrintLab'
         (built/'Contents/Info.plist').write_bytes(plistlib.dumps(info))
@@ -105,7 +105,7 @@ def build_helper():
 
 def _verify_bundle():
     manifest=core.read_json(_build_manifest_path(),{})
-    source=core.ROOT/'Harness/macos/StudioBridge.swift'
+    source=core.SOURCE_ROOT/'Harness/macos/StudioBridge.swift'
     if (not _helper_path().is_file() or manifest.get('source_sha256') != core.digest(source)
             or manifest.get('binary_sha256') != core.digest(_helper_path())
             or manifest.get('info_sha256') != core.digest(_bundle_path()/'Contents/Info.plist')

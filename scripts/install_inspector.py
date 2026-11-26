@@ -18,6 +18,8 @@ def main():
         shutil.copy2(ROOT / 'scripts/inspector-dependencies' / name, prefix / name)
     command = [os.environ.get('COMSPEC', 'cmd.exe'), '/d', '/c', npm] if sys.platform == 'win32' else [npm]
     subprocess.run([*command, 'ci', '--prefix', str(prefix)], check=True)
+    from extend_a2l_inspector import extend
+    extend(prefix)
     print('Independent inspector installed: bambu-printer-mcp 1.1.33 (GPL-2.0). No device connection or print attempted.')
 
 

@@ -30,7 +30,7 @@ function Logo(){return <svg width="31" height="34" viewBox="0 0 31 34" fill="non
 function Empty({icon:Icon=Box,title,description,children}){return <div className="empty-state"><Icon size={32} strokeWidth={1.3}/><h3>{title}</h3><p>{description}</p>{children}</div>}
 function Loading(){return <div className="loading-layout" aria-label="正在加载"><div className="skeleton skeleton-title"/><div className="skeleton skeleton-line"/><div className="skeleton skeleton-hero"/></div>}
 function nativeUrl(base,path=''){try{const u=new URL(base||'http://127.0.0.1:8017');if(['localhost','127.0.0.1'].includes(u.hostname)&&!['localhost','127.0.0.1'].includes(location.hostname))u.hostname=location.hostname;u.pathname=path;return u.href}catch{return '#'}}
-function NativeLink({base,path,children,className='text-link'}){const href=nativeUrl(base,path);return <a className={className} href={href} target="_blank" rel="noreferrer">{children}<ArrowUpRight size={16}/></a>}
+function NativeLink({base,path,children,className='text-link'}){if(base===''||base===null)return null;const href=nativeUrl(base,path);return <a className={className} href={href} target="_blank" rel="noreferrer">{children}<ArrowUpRight size={16}/></a>}
 function useHash(){const [hash,setHash]=useState(location.hash.slice(2)||'overview');useEffect(()=>{const fn=()=>setHash(location.hash.slice(2)||'overview');addEventListener('hashchange',fn);return()=>removeEventListener('hashchange',fn)},[]);return [hash,(next)=>{location.hash='/'+next;window.scrollTo({top:0,behavior:'instant'})}]}
 
 function Modal({title,onClose,children,wide=false}){

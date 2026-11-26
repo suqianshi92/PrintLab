@@ -1,0 +1,109 @@
+name: printlab
+
+services:
+  printlab:
+    image: local/printlab:linux-server
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: printlab
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      TZ: Asia/Shanghai
+      PRINTLAB_ROOT: /data/printlab/workspace
+      PRINTLAB_STUDIO_URL: https://printlab.home.wt
+      PRINTLAB_CAD_PUBLIC_URL: https://cad.home.wt
+      PRINTLAB_BAMBUDDY_URL: http://bambuddy:8000
+      PRINTLAB_BAMBUDDY_PUBLIC_URL: ""
+      PRINTLAB_SLICER_URL: http://bambustudio:8790
+      PRINTLAB_SLICER_TOKEN_FILE: /data/printlab/workspace/Runtime/private/slicer.token
+      PRINTLAB_SLICER_ENGINE_SHA256: d267ad0b4589c46cb18f49e2414f87a529b446dc992cb6ab8a728fe43f549eb8
+      CAD_STATE_DIR: /data/printlab/workspace/Runtime/cad
+      CAD_LAUNCHER_DIR: /data/printlab/workspace/Runtime/bin
+      CAD_CACHE_DIR: /data/printlab/cache/cad
+      HOME: /data/printlab/workspace/Runtime/home
+      TMPDIR: /data/printlab/cache/tmp
+    volumes:
+      - /data/printlab/workspace:/data/printlab/workspace
+      - /data/printlab/cache:/data/printlab/cache
+    networks:
+      - default_network
+    labels:
+      - homepage.group=创作工具
+      - homepage.name=PrintLab
+      - homepage.icon=bambu-lab
+      - homepage.href=https://printlab.home.wt/
+      - homepage.description=设计项目、模型版本与打印记录
+      - wud.watch=false
+
+  bambuddy:
+    image: local/bambuddy:printlab-status
+    build:
+      context: ./deploy/linux/bambuddy
+    container_name: bambuddy
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      PUID: "1000"
+      PGID: "1000"
+      PORT: "8000"
+    volumes:
+      - /data/printlab/bambuddy/data:/app/data
+      - /data/printlab/bambuddy/logs:/app/logs
+    networks:
+      - default_network
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    labels:
+      - wud.watch=false
+
+  bambustudio:
+    image: ${BAMBUSTUDIO_IMAGE:?Keep the verified existing Bambu Studio image digest}
+    container_name: bambustudio
+    restart: unless-stopped
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Asia/Shanghai
+      CUSTOM_USER: suqianshi
+      PASSWORD: ${BAMBUSTUDIO_PASSWORD:?Preserve the existing Bambu Studio password}
+      TITLE: Bambu Studio
+      LC_ALL: zh_CN.UTF-8
+      FILE_MANAGER_PATH: /data/printlab/workspace/Project
+      MAX_RES: 3840x2160
+      PIXELFLUX_WAYLAND: "false"
+      SELKIES_USE_CPU: "true|locked"
+      SELKIES_ENCODER: x264enc
+      WEBKIT_DISABLE_COMPOSITING_MODE: "0"
+      DRINODE: /dev/dri/renderD128
+      DRI_NODE: /dev/dri/renderD128
+      PRINTLAB_SLICER_TOKEN_FILE: /run/secrets/printlab-slicer.token
+    devices:
+      - /dev/dri:/dev/dri
+    volumes:
+      - /data/printlab/bambustudio/config:/config
+      - /stockroom/shared/FreeCAD:/models/FreeCAD:ro
+      - /data/printlab/bambustudio/projects:/projects
+      - /data/printlab/workspace:/data/printlab/workspace
+      - /data/printlab/cache:/data/printlab/cache
+      - ./deploy/linux/slicer_bridge.py:/opt/printlab-slicer/slicer_bridge.py:ro
+      - ./deploy/linux/slicer-service/run:/custom-services.d/printlab-slicer:ro
+      - /data/printlab/workspace/Runtime/private/slicer.token:/run/secrets/printlab-slicer.token:ro
+    shm_size: 1gb
+    networks:
+      - default_network
+    labels:
+      - homepage.group=创作工具
+      - homepage.name=Bambu Studio
+      - homepage.icon=bambu-lab
+      - homepage.href=https://bambustudio.home.wt/
+      - homepage.description=浏览器切片与打印
+      - wud.watch=false
+
+networks:
+  default_network:
+    external: true

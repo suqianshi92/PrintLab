@@ -133,7 +133,8 @@ def overview():
         actions.append({"title": "设备连接待核验", "detail": device["message"]})
     return {"projects": projects, "counts": counts, "device": device, "inventory": inventory,
             "onboarding": onboarding.view(device, inventory),
-            "bambuddy_url": core.config().get("bambuddy_url", "http://127.0.0.1:8017"),
+            # An internal service URL is not necessarily reachable in a browser.
+            "bambuddy_url": core.config().get("bambuddy_public_url", core.config().get("bambuddy_url", "http://127.0.0.1:8017")),
             "updated_at": core.now(), "library_count": len(core.library()["documents"]), "action_items": actions}
 
 
@@ -159,7 +160,7 @@ def document(relative: str):
 app.include_router(prepared_router)
 
 # Mount last so a SPA route cannot shadow an API endpoint.
-dist = core.ROOT / "Harness/studio/dist"
+dist = core.SOURCE_ROOT / "Harness/studio/dist"
 if dist.is_dir():
     if (dist / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")

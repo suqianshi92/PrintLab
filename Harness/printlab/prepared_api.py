@@ -19,19 +19,28 @@ def _save_sessions(rows):
     os.chmod(path, 0o600)
 
 
-def _origin(request):
+def _browser_origin(request):
     config = core.config()
     port = os.environ.get('PRINTLAB_STUDIO_PORT', '8018')
     allowed = {f'127.0.0.1:{port}', f'localhost:{port}'}
     if config.get('tailscale_ip'):
         allowed.add(config['tailscale_ip'] + ':' + port)
     configured = urlsplit(config.get('studio_url', f'http://127.0.0.1:{port}'))
-    allowed.add(configured.netloc)
+    configured_valid = (configured.scheme in {'http', 'https'} and configured.netloc
+                        and not configured.username and not configured.password)
+    if configured_valid:
+        allowed.add(configured.netloc)
     host = request.headers.get('host', '')
     if host not in allowed or request.headers.get('sec-fetch-site') == 'cross-site':
         raise HTTPException(403, '仅允许从 PrintLab 工作台操作')
+    scheme = configured.scheme if configured_valid and host == configured.netloc else request.url.scheme
+    return f'{scheme}://{host}'
+
+
+def _origin(request):
+    expected = _browser_origin(request)
     origin = request.headers.get('origin')
-    if origin and origin != f'{request.url.scheme}://{host}':
+    if origin and origin != expected:
         raise HTTPException(403, '网页来源不匹配')
     return origin
 
@@ -63,7 +72,7 @@ def session(request: Request, response: Response):
             sid = secrets.token_urlsafe(32)
             rows[sid] = {'csrf': secrets.token_urlsafe(32), 'at': now}
         _save_sessions(rows)
-    response.set_cookie('printlab_session', sid, httponly=True, samesite='strict', secure=request.url.scheme == 'https', max_age=43200)
+    response.set_cookie('printlab_session', sid, httponly=True, samesite='strict', secure=_browser_origin(request).startswith('https://'), max_age=43200)
     response.headers['Cache-Control'] = 'no-store'
     return {'csrf_token': rows[sid]['csrf']}
 

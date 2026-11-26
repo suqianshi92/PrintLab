@@ -2,12 +2,21 @@
 import fs from 'node:fs';
 import {spawn} from 'node:child_process';
 import path from 'node:path';
+import crypto from 'node:crypto';
 
 const [entry, artifact, plate, model] = process.argv.slice(2);
 let server;
 try {
   const pkg = JSON.parse(fs.readFileSync(path.resolve(entry, '../../package.json'), 'utf8'));
   if (pkg.name !== 'bambu-printer-mcp' || pkg.version !== '1.1.33') throw Error('Install the verified bambu-printer-mcp@1.1.33 inspector.');
+  if (model === 'a2l') {
+    const base = path.resolve(entry, '../..');
+    const extension = JSON.parse(fs.readFileSync(path.join(base, 'PRINTLAB-EXTENSION.json'), 'utf8'));
+    if (extension.version !== 'printlab-a2l-1') throw Error('Missing verified PrintLab A2L extension');
+    for (const [file, hash] of Object.entries(extension.patched_sha256)) {
+      if (crypto.createHash('sha256').update(fs.readFileSync(path.join(base, file))).digest('hex') !== hash) throw Error('A2L inspector extension changed');
+    }
+  }
   server = spawn(process.execPath, [entry], {stdio: ['pipe', 'pipe', 'pipe'], env: {...process.env, MCP_TRANSPORT: 'stdio'}});
   const pending = new Map();
   let buffer = '', bytes = 0, id = 0;
@@ -44,6 +53,7 @@ try {
   const result = await request('tools/call', {name:'inspect_print_file',arguments:{file_path:artifact,bambu_model:model,plate_index:Number(plate)}});
   if (result.isError) throw Error(result.content?.find(c=>c.type==='text')?.text || 'Inspector rejected the file.');
   const receipt = result.structuredContent ?? JSON.parse(result.content.find(c=>c.type==='text').text);
+  if (model === 'a2l') receipt.printlab_extension = {version:'printlab-a2l-1',scope:'local A2L offline extension; no physical validation'};
   process.stdout.write(JSON.stringify(receipt));
 } catch (error) {
   process.stdout.write(JSON.stringify({error:String(error.message)}));

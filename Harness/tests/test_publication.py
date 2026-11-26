@@ -4,6 +4,7 @@ import copy
 import datetime as dt
 import json
 from pathlib import Path
+import shutil
 import zipfile
 
 import pytest
@@ -325,6 +326,8 @@ def test_failed_physical_review_cannot_be_claimed_as_passed(workspace):
 def test_init_and_packet_output_reject_symlink_directories(workspace, tmp_path):
     outside = tmp_path / 'external-publication'
     outside.mkdir()
+    # External workspaces now inherit the shipped publication template.
+    shutil.rmtree(workspace / 'Review/Publication')
     (workspace / 'Review/Publication').symlink_to(outside, target_is_directory=True)
     with pytest.raises(core.WorkflowError, match='Symbolic'):
         publication.init('P001')

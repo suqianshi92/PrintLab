@@ -146,6 +146,15 @@ def card(pid, jid=None, device=None):
                        'english_label':normalized.get('english_label'), 'material_number':normalized.get('material_number'),
                        'route_text':normalized.get('route',{}).get('text'), 'slot_state':normalized.get('state'),
                        'route_matches':normalized.get('diagnostics',{}).get('physical_extruder_id') == (mapping.get('extruder_mapping',[])[i] if i<len(mapping.get('extruder_mapping',[])) else None) if normalized else None})
+    if mapping.get('use_ams') is False:
+        from . import feeding
+        saved = feeding.current()
+        routes = [{'filament_index': 1, 'slot_number': None, 'ams_id': None, 'physical_extruder': 0,
+                   'material': (mapping.get('material_display_names') or [None])[0],
+                   'material_type': (mapping.get('filament_types') or [None])[0],
+                   'color': (mapping.get('filament_colours') or [None])[0],
+                   'route_text': '外挂单卷 → 单喷嘴', 'evidence_basis': 'user_confirmation',
+                   'route_matches': bool(saved['sha256'] and saved['sha256'] == mapping.get('external_spool_sha256'))}]
     fresh_device=(device or {}).get('state')=='online' and (device or {}).get('stale') is False
     return {'project_id':project['id'],'project_name':project['name'],'revision':job['revision'],'job_id':jid,
             'state':job['state'],'plate_type':job.get('curr_bed_type') or plate,'known_plate_type':plate,

@@ -154,8 +154,8 @@ def _run(op):
         if not 0 <= _stamp_age(op['confirmed_at']) <= TTL:
             op.update(state='blocked', message='清板确认已过期，请重新核验；未发送')
             return
-        event = confirmation.record(pid, jid, {'print_authorized': True, 'plate_clear': True},
-            '打印板已清洁并空置，确认打印此配件', 'PrintLab 工作台 / 操作 ' + op['id'], confirmed_at=op['confirmed_at'])
+        event = confirmation.record(pid, jid, {'print_authorized': True, 'plate_clear': True, 'material_loaded': True},
+            '当前装料适合本次任务、余量足够，打印板已清洁并空置，确认打印此配件', 'PrintLab 工作台 / 操作 ' + op['id'], confirmed_at=op['confirmed_at'])
         core.approve(pid, jid, confirmation_event_id=event['id'])
         op.update(state='dispatching', message='正在通过已绑定通道发送；尚未确认设备已开始')
         core.write_json(path, op)

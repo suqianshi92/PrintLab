@@ -195,6 +195,10 @@ def parser():
     route.add_argument('--feeding', choices=['ams', 'external', 'unknown'], default='unknown')
     route.add_argument('--bambuddy-permission', choices=['unknown', 'granted', 'declined'], default='unknown')
     route.add_argument('--keep-cloud', action='store_true', help='User explicitly wants to preserve cloud functions')
+    external = sub.add_parser('external-spool', help='Read/confirm/unload the actual external spool; never operates a device')
+    external.add_argument('--file', help='JSON with loaded, name, material, color and optional inventory_id/profile_id')
+    external.add_argument('--source', help='User statement confirming the physical load or unload')
+    external.add_argument('--expect-sha', help='Current external-spool SHA, or missing')
     sub.add_parser("doctor")
     r = sub.add_parser("review")
     r.add_argument("project")
@@ -401,6 +405,15 @@ def main(argv=None):
             result = {"device": bambuddy.device(), "projects": core.list_projects()}
         elif a.command == "materials":
             result = bambuddy.inventory()
+        elif a.command == 'external-spool':
+            from . import feeding
+            if a.file:
+                if not a.source or not a.expect_sha:
+                    raise core.WorkflowError('--source and --expect-sha are required for changes')
+                result = feeding.confirm(json.loads(Path(a.file).read_text(encoding='utf-8')), a.source,
+                                         None if a.expect_sha == 'missing' else a.expect_sha)
+            else:
+                result = {**feeding.current(), 'default_mapping': feeding.default_mapping()}
         elif a.command == "review":
             result = core.review(a.project, a.note, a.outcome)
         elif a.command == "handoff":

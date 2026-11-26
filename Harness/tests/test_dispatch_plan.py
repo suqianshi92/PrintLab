@@ -21,7 +21,6 @@ def test_supported_ams_recommends_only_relevant_permission(model):
 
 
 @pytest.mark.parametrize('options', [
-    {'model': 'A1', 'feeding': 'external'},
     {'model': 'X2D', 'feeding': 'ams'},
     {'model': 'Unknown future printer', 'feeding': 'ams'},
     {'model': 'A1', 'feeding': 'ams', 'permission': 'declined'},
@@ -53,5 +52,5 @@ def test_unknown_feeding_never_assumes_ams():
 def test_cli_routes_external_without_network_or_writes(capsys):
     assert cli.main(['dispatch-plan', '--model', 'A1', '--feeding', 'external']) in (None, 0)
     result = json.loads(capsys.readouterr().out)
-    assert result['preferred_route'] == 'official_studio'
+    assert result['preferred_route'] == 'bambuddy_queue'
     assert list(core.ROOT.iterdir()) == []

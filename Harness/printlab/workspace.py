@@ -89,7 +89,7 @@ def update_device(changes, source, expected_sha256):
     allowed = {'model', 'nozzle_diameter_mm', 'nozzle_type', 'build_plate_description',
                'owned_build_plates', 'feeding_description', 'ams_count', 'fts_installed',
                'fts_confirmation_quote', 'fts_confirmation_date', 'preferred_network_mode',
-               'printable_area', 'printable_height', 'firmware', 'external_spool_description'}
+               'printable_area', 'printable_height', 'firmware', 'external_spool_description', 'feeding_mode'}
     if not isinstance(confirmed, dict) or set(confirmed) - allowed:
         raise core.WorkflowError('Unsupported device fact; credentials belong in Runtime/private')
     for key, value in confirmed.items():
@@ -99,6 +99,9 @@ def update_device(changes, source, expected_sha256):
             numbers = value if isinstance(value, list) and key == 'nozzle_diameter_mm' else [value]
             if not numbers or any(type(n) not in {int, float} or not math.isfinite(n) or n <= 0 for n in numbers):
                 raise core.WorkflowError(f'{key} requires positive finite millimetres')
+        elif key == 'feeding_mode':
+            if value not in {'ams', 'external'}:
+                raise core.WorkflowError('feeding_mode must be ams or external')
         elif key == 'ams_count':
             if type(value) is not int or value < 0:
                 raise core.WorkflowError('ams_count requires a nonnegative integer')
@@ -140,7 +143,9 @@ def update_device(changes, source, expected_sha256):
 
 
 def connection():
-    path = core.safe_path(core.ROOT, 'Runtime/config.json', require_file=False)
+    # Runtime is trusted local state and may be mounted/symlinked separately.
+    # Public document and artifact paths still use safe_path and reject symlinks.
+    path = core.safe_path((core.ROOT / 'Runtime').resolve(), 'config.json', require_file=False)
     cfg = core.config()
     return {'sha256': core.digest(path) if path.is_file() else None,
             'bambuddy_url': cfg.get('bambuddy_url'), 'printer_id': cfg.get('printer_id')}
@@ -155,7 +160,7 @@ def configure_connection(url, printer_id, expected_sha256):
     if type(printer_id) is not int or printer_id < 1:
         raise core.WorkflowError('Select a positive Bambuddy printer ID from discovery')
     with core.lock('shared-context'):
-        path = core.safe_path(core.ROOT, 'Runtime/config.json', require_file=False)
+        path = core.safe_path((core.ROOT / 'Runtime').resolve(), 'config.json', require_file=False)
         check_version(path, expected_sha256)
         cfg = core.config()
         cfg.update(bambuddy_url=url.rstrip('/'), printer_id=printer_id)

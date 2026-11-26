@@ -5,9 +5,9 @@ from . import core, machine_profiles
 def queue_adapter_issues(model, use_ams):
     issues = []
     if not machine_profiles.single_nozzle_model(model):
-        issues.append('当前队列适配范围为 A1、A1 mini、P1S 和 X1 Carbon。')
-    if use_ams is not True:
-        issues.append('PrintLab 队列尚未适配外挂料；Bambuddy 上游支持不等于本版已接好。')
+        issues.append('当前队列适配范围为 A1、A1 mini、A2L、P1S 和 X1 Carbon。')
+    if type(use_ams) is not bool:
+        issues.append('必须明确选择 AMS 或外挂单卷供料。')
     return issues
 
 
@@ -20,6 +20,11 @@ def plan(*, model=None, feeding='unknown', permission='unknown', keep_cloud=Fals
         card = core.read_json(core.ROOT / 'Library/Devices/X2D/device.json', {})
         model = card.get('user_confirmed', {}).get('model') or card.get('model')
         source = 'device_card_not_live'
+    if feeding == 'unknown':
+        card = core.read_json(core.ROOT / 'Library/Devices/X2D/device.json', {})
+        saved_model = card.get('user_confirmed', {}).get('model') or card.get('model')
+        if machine_profiles.model_id(saved_model) == machine_profiles.model_id(model):
+            feeding = card.get('user_confirmed', {}).get('feeding_mode') or 'unknown'
     result = {
         'scope': 'setup_advice_only', 'executed': False, 'ready_to_print': False,
         'model': machine_profiles.model_id(model) or None, 'model_source': source,
@@ -50,5 +55,5 @@ def plan(*, model=None, feeding='unknown', permission='unknown', keep_cloud=Fals
         '配置专用写入凭据，授予文件上传、队列管理与启动权限；保留只读凭据。',
         '核对机型和固件的 LAN Only / Developer Mode 要求，说明云功能影响后由用户选择。',
     ] if permission == 'unknown' else []
-    result['reasons'] = ['本版支持这套机型与 AMS 组合；实际发送仍须预检和设备验收。']
+    result['reasons'] = ['本版有此机型与供料方式的适配；外挂单卷需确认当前装料，实际发送仍须预检和实机验收。']
     return result

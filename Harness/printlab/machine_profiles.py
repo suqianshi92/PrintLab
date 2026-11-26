@@ -10,7 +10,7 @@ from . import core, platforms, workspace
 
 def single_nozzle_model(value):
     """Models whose single-nozzle official slices are covered by the offline matrix."""
-    return model_id(value) in {'A1', 'A1 MINI', 'P1S', 'X1 CARBON'}
+    return model_id(value) in {'A1', 'A1 MINI', 'A2L', 'P1S', 'X1 CARBON'}
 
 
 def model_id(value):

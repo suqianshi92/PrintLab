@@ -2,6 +2,11 @@
 
 PrintLab targets Mac / Windows, Codex and Bambu Lab printers. Follow the user's current request. Verify the project state and facts, then choose the simplest viable method.
 
+This fork also supports a Docker-managed Linux server. For that deployment,
+follow `docs/LINUX_SERVER.md` and `compose.linux.yaml`; keep the source checkout
+separate from `PRINTLAB_ROOT` and do not run the desktop installer on the host.
+The existing macOS/Windows workflow below remains supported.
+
 English is the primary language for maintained project instructions. Communicate in the user's preferred language; preserve original user statements, device UI labels and historical evidence. See `docs/LANGUAGE.md` for remaining Chinese content and migration boundaries.
 
 ## First installation
@@ -43,7 +48,7 @@ Printing approval binds the specific model version, sliced file, device, materia
 
 After the device finishes, inspect the physical part. Record acceptance only after the user confirms fit, appearance, strength or actual use.
 
-For Studio errors `noWindowsAvailable`, `timeoutReached` or `Computer Use is not active`, read `docs/STUDIO_COMPUTER_USE.md`. Attempt at most one lightweight window-recovery round, with one action per call. Reuse a correct existing slice; prefer a verified official CLI when slicing is needed. On Mac, the general `studio-bridge windows / recover / open-file / open-panel` commands can reach send preparation. Do not apply X2D final-send automation or an AMS queue route to an A1 without AMS / using Ext. Record manual handoff separately from automatic dispatch. Reconcile an unknown result rather than resending through another tool.
+For Studio errors `noWindowsAvailable`, `timeoutReached` or `Computer Use is not active`, read `docs/STUDIO_COMPUTER_USE.md`. Attempt at most one lightweight window-recovery round, with one action per call. Reuse a correct existing slice; prefer a verified official CLI when slicing is needed. On Mac, the general `studio-bridge windows / recover / open-file / open-panel` commands can reach send preparation. Do not apply X2D final-send automation or an AMS queue route to a single-nozzle printer using Ext. Use the explicit external queue route in `docs/EXTERNAL_SPOOL.md`; read `printlab external-spool`, record a user-confirmed load only on actual loading/change, and keep planned purchases separate. Record manual handoff separately from automatic dispatch. Reconcile an unknown result rather than resending through another tool.
 
 ## Third-party sources and publishing
 

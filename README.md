@@ -6,6 +6,10 @@ Turn an idea into something you can hold.
 
 PrintLab is the 3D-printing workbench and collaboration workflow AFang (Eric) uses in his E41 video. It is designed for **Mac / Windows + Codex + Bambu Lab printers**. Describe what you want to make, then work with Codex on the design, CAD, slicing comparisons, materials, print records, and physical feedback in one workspace.
 
+## Linux server adaptation in this fork
+
+This fork also supports a Docker-managed Linux workbench with a separate data workspace, browser CAD review, an official Bambu Studio slicing bridge, and internal Bambuddy integration. See [Linux server deployment](docs/LINUX_SERVER.md) and [the three-service Compose](compose.linux.yaml). Existing macOS/Windows setup remains available. Offline model and slicing checks do not establish printer dispatch support.
+
 ## Watch PrintLab in use
 
 [![PrintLab demonstration by AFang EricFang: ChatGPT meets a 3D printer (Chinese audio)](https://i.ytimg.com/vi/q7G8J5Tz0aQ/hqdefault.jpg)](https://www.youtube.com/watch?v=q7G8J5Tz0aQ)

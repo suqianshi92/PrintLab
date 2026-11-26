@@ -1,0 +1,5 @@
+#!/bin/sh
+# The native PrintLab build only needs background Python and version reporting.
+# Xvfb provides an offscreen GL context for Blender's Workbench previews.
+set -eu
+exec xvfb-run -a /opt/blender-venv/bin/python /opt/printlab/deploy/linux/blender_cli.py "$@"

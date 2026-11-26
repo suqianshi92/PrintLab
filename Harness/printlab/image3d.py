@@ -12,7 +12,7 @@ from . import core
 def toolchain():
     return {
         "python": core.ROOT / "Runtime/image3d/venv/bin/python",
-        "worker": core.ROOT / "Harness/image3d_worker.py",
+        "worker": core.SOURCE_ROOT / "Harness/image3d_worker.py",
         "source": core.ROOT / "Runtime/vendor/hunyuan3d-swift/printlab-source.json",
         "weights": core.ROOT / "Runtime/models/hunyuan3d-shape-small/model.fp16.safetensors",
     }
@@ -89,7 +89,7 @@ def generate(project, reference, candidate, crop, height_mm, steps, resolution, 
     try:
         with (output / "render.log").open("w") as log:
             render = subprocess.run([blender, "--background", "--factory-startup", "--python-exit-code", "1",
-                                     "--python", str(core.ROOT / "Harness/image3d_render.py"), "--", str(output)],
+                                     "--python", str(core.SOURCE_ROOT / "Harness/image3d_render.py"), "--", str(output)],
                                     stdout=log, stderr=subprocess.STDOUT, timeout=240)
     except subprocess.TimeoutExpired as exc:
         m = core.read_json(output / "manifest.json", {})

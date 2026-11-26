@@ -8,6 +8,8 @@ from __future__ import annotations
 import datetime as dt
 import copy
 import time
+import math
+from . import feeding
 import uuid
 import json
 import zipfile
@@ -52,9 +54,9 @@ class Client:
 
 
 def telemetry_age(status):
-    """last_ams_update is printer-derived, unlike time the HTTP response was fetched."""
-    stamp = status.get("last_ams_update")
-    if not isinstance(stamp, (float, int)) or stamp <= 0:
+    """Printer status timestamp; older unextended servers retain the AMS fallback."""
+    stamp = status.get("last_print_update", status.get("last_ams_update"))
+    if type(stamp) not in (float, int) or not math.isfinite(stamp) or stamp <= 0:
         return None
     age = time.time() - stamp
     return age if age >= -5 else None
@@ -80,6 +82,9 @@ def device():
     result = {"state": "unconfigured", "message": "打印机尚未连接；没有实时状态。", "updated_at": None, "printer": None}
     if pid is None:
         return result
+    saved_load = feeding.current()
+    if saved_load['record'].get('printer_id') == pid:
+        result['external_spool'] = {k: v for k, v in saved_load['record'].items() if k != 'source'}
     client = None
     try:
         client = Client()
@@ -96,7 +101,7 @@ def device():
         online = raw.get("connected") is True
         stale = age is None or age > 60
         result.update(state="online" if online else "offline", printer=printer, updated_at=core.now(),
-                      telemetry_age_seconds=age, telemetry_source="AMS report; no global printer timestamp available", stale=stale,
+                      telemetry_age_seconds=age, telemetry_at=raw.get("last_print_update", raw.get("last_ams_update")), telemetry_source="printer status report" if "last_print_update" in raw else "AMS report (legacy server)", stale=stale,
                       message="已连接；设备数据时间未知或已过期。" if online and stale else "设备已连接。" if online else "打印机离线；状态不可用于开始打印。")
         assignments, spools = [], []
         try:
@@ -118,7 +123,7 @@ def device():
         from .machine_profiles import single_nozzle_model
         if single_nozzle_model(printer.get('model')):
             result['routing_evidence'].update(fts_resolution='not_applicable',
-                message='已识别单喷嘴机型，按当前 AMS 槽位与切片核对供料。')
+                message='已识别单喷嘴机型，按本次供料方式与切片核对材料。')
     except (httpx.HTTPError, core.WorkflowError, ValueError):
         result.update(state="offline", message="无法读取 Bambuddy；设备状态未知。")
     finally:
@@ -169,6 +174,8 @@ def reported_trays(status):
 def validate_ready(status, mapping, *, cleared_finished=False, cancelled_reprint=None, printer_model=None):
     from .machine_profiles import single_nozzle_model
     single_nozzle = single_nozzle_model(printer_model)
+    external = feeding.is_external(mapping)
+    status = feeding.effective_status(status, mapping, printer_model)
     if status.get("connected") is not True:
         raise core.WorkflowError("Printer is disconnected")
     from . import cancelled_transition
@@ -191,8 +198,10 @@ def validate_ready(status, mapping, *, cleared_finished=False, cancelled_reprint
         raise core.WorkflowError("Resolve printer diagnostics before dispatch")
     if mapping.get("routing_verified") is not True:
         raise core.WorkflowError("Validate the actual filament/nozzle route and record routing_verified")
-    if mapping.get("use_ams") is not True:
-        raise core.WorkflowError("First adapter supports the verified AMS route only")
+    if type(mapping.get("use_ams")) is not bool:
+        raise core.WorkflowError("Explicit feeding mode is required")
+    if external and mapping.get("transport") != "bambuddy_queue":
+        raise core.WorkflowError("External single-spool adapter requires the Bambuddy queue route")
     ams = mapping.get("ams_mapping")
     extruders = mapping.get("extruder_mapping")
     if not isinstance(ams, list) or not ams or not all(type(x) is int and x >= 0 for x in ams):
@@ -217,7 +226,9 @@ def validate_ready(status, mapping, *, cleared_finished=False, cancelled_reprint
             raise core.WorkflowError("Mapped AMS slot is missing, empty, or has unknown material")
         if slot >= 254:
             if single_nozzle:
-                raise core.WorkflowError('This single-nozzle adapter currently requires an observed AMS slot')
+                if not external or slot != 254 or extruder != 0:
+                    raise core.WorkflowError('Single-nozzle external route must use external feed 254 and nozzle 0')
+                continue
             if mapping.get('transport') not in {'bambu_native', 'bambu_studio'} or slot != {0: 255, 1: 254}[extruder]:
                 raise core.WorkflowError('External spool does not match its bound X2D physical nozzle')
         elif single_nozzle:
@@ -309,7 +320,15 @@ def validate_slice_route(jd, job, status):
         if actual != expected:
             raise ValueError("Slice assignment differs from approved mapping")
         types = settings["filament_type"]
+        if feeding.is_external(mapping):
+            declared = feeding.bound_record(mapping, job.get('printer_id'), job.get('sliced_printer_model'))
+            if (len(types) != 1 or settings.get('filament_ids') != [declared['profile_id']]
+                    or [str(c).lstrip('#').upper() for c in settings.get('filament_colour', [])] != [declared['color']]):
+                raise ValueError('External spool preset or color differs from the selected slice')
+        status = feeding.effective_status(status, mapping, job.get('sliced_printer_model'))
         trays = reported_trays(status)
+        if feeding.is_external(mapping) and (len(actual) != 1 or list(actual) != [1]):
+            raise ValueError('External single spool requires exactly one project filament; simplify or split this plate')
         for filament_id, slot in zip(ids, mapping["ams_mapping"]):
             i = filament_id - 1
             validate_support_profile_identity(settings, trays[slot], i)
@@ -327,6 +346,12 @@ def validate_slice_route(jd, job, status):
 
 
 def validate_native_filaments(status, mapping):
+    status = feeding.effective_status(status, mapping)
+    if feeding.is_external(mapping):
+        declared = feeding.bound_record(mapping, status.get('id'))
+        if mapping.get('filament_types') != [declared['material']] or mapping.get('filament_colours') != [declared['color']]:
+            raise core.WorkflowError('External material/color binding differs from the confirmed load')
+        return
     trays = reported_trays(status)
     expected_color = mapping.get("color")
     expected_material = mapping.get("material")
@@ -427,13 +452,13 @@ def submit(pid, jid, execute=False, client_factory=None):
                     uploaded = client.post("library/files", files={"file": (jid + ".gcode.3mf", f, "application/octet-stream")})
                 receipt.update(state="uploaded", library_file_id=uploaded["id"])
                 core.write_json(jd / "dispatch.json", receipt)
-                item = client.post("queue/", json={"printer_id": job["printer_id"], "library_file_id": uploaded["id"], "manual_start": True, "quantity": 1, "plate_id": job["plate"], "ams_mapping": job["mapping"]["ams_mapping"], "use_ams": True, "skip_filament_check": False, "gcode_injection": False, "confirm_outcome": True})
+                item = client.post("queue/", json={"printer_id": job["printer_id"], "library_file_id": uploaded["id"], "manual_start": True, "quantity": 1, "plate_id": job["plate"], "ams_mapping": job["mapping"]["ams_mapping"], "use_ams": job["mapping"]["use_ams"], "skip_filament_check": False, "gcode_injection": False, "confirm_outcome": True})
                 receipt.update(state="staged", queue_id=item["id"])
                 core.write_json(jd / "dispatch.json", receipt)
                 staged = client.get(f"queue/{item['id']}")
                 expected = {"id": item["id"], "library_file_id": uploaded["id"], "archive_id": None,
                     "printer_id": job["printer_id"], "plate_id": job["plate"],
-                    "manual_start": True, "status": "pending", "use_ams": True,
+                    "manual_start": True, "status": "pending", "use_ams": job["mapping"]["use_ams"],
                     "ams_mapping": job["mapping"]["ams_mapping"],
                     "skip_filament_check": False, "gcode_injection": False, "confirm_outcome": True}
                 # Check the actual file and plate as well as the target and feeding mode.
@@ -448,7 +473,8 @@ def submit(pid, jid, execute=False, client_factory=None):
                 current_status = client.get(f"printers/{job['printer_id']}/status")
                 validate_ready(current_status, job["mapping"], printer_model=job.get('sliced_printer_model'))
                 validate_slice_route(jd, job, current_status)
-                original_trays, current_trays = reported_trays(status), reported_trays(current_status)
+                original_trays = reported_trays(feeding.effective_status(status, job['mapping'], job.get('sliced_printer_model')))
+                current_trays = reported_trays(feeding.effective_status(current_status, job['mapping'], job.get('sliced_printer_model')))
                 identity_fields = ('tray_type', 'tray_color', 'tray_sub_brands', 'tray_info_idx', 'tray_id_name')
                 if any(original_trays[slot].get(field) != current_trays[slot].get(field)
                        for slot in job["mapping"]["ams_mapping"] for field in identity_fields):

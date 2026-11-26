@@ -1,0 +1,95 @@
+# Single-nozzle external feeding
+
+The Bambuddy queue adapter supports an explicitly selected external single spool
+on A1, A1 mini, A2L, P1S and X1 Carbon. Existing AMS jobs retain their original
+checks and mappings. Software support is not evidence of a physical print.
+
+## Setup and normal interaction
+
+After selecting the **actual** printer, use `workspace device` with the current
+document SHA to record `user_confirmed.feeding_mode: "external"`. A planned
+purchase must not become a connected/owned device or a loaded spool.
+
+When the user confirms loading or changing a spool, read `printlab external-spool`
+and use its SHA to record the new load:
+
+```sh
+printlab external-spool --file /path/to/confirmed-load.json \
+  --source 'User statement and conversation reference' --expect-sha missing
+```
+
+The JSON contains `loaded: true`, `name`, the material family in `material`,
+eight-digit RGBA `color`, and the installed filament preset's `profile_id`.
+An optional `inventory_id` must identify a matching, unarchived Bambuddy spool.
+Resolve preset IDs from the installed official profiles; never invent a product
+SKU or silently substitute a similarly named material. The assistant prepares
+the JSON; users do not need to edit files or provide firmware slot numbers.
+
+Use `loaded: false` and the current SHA when the user unloads the spool. This
+command writes only the local declaration, not printer configuration or inventory.
+If the printer still reports a different material/preset, explain the conflict
+and correct the actual external-spool setting before printing. Never overwrite a
+conflicting report with the declaration.
+
+`slice` without an explicit mapping inherits the current external load when the
+device default is external. The filament profile and color passed to slicing
+must match the declaration. The generated mapping binds the declaration SHA,
+printer, single external feed 254, physical nozzle 0, and `use_ams: false`.
+Changing/unloading/reconfirming the spool invalidates earlier task fingerprints.
+Prepare the job again with the current load; do not silently refresh an approval.
+
+Normal conversation is: “I loaded white PETG” once on change, followed by normal
+design/slicing and an exact-job print confirmation. The web view displays a
+**user-confirmed external spool**, separately from device telemetry and inventory.
+The final checkbox confirms material suitability/quantity and a clear plate.
+Unknown quantity is an explicit warning, not an invented full spool or an AMS
+percentage requirement. Current scope does not automatically estimate or debit
+external spool weight. A normal dry box supplies no humidity or weight telemetry.
+
+Only one project filament is supported on this route. Multi-material objects or
+separate support materials require a revised single-material design or split
+plates. Automatic paused/manual color-change workflows are not enabled here.
+
+## State and dispatch guarantees
+
+- Model/file/profile/nozzle/plate checks remain active. An unknown printer is not
+  treated as an A1; A2L keeps its own identity and official profiles.
+- A local load confirmation never synthesizes connection state, sensor presence,
+  a timestamp or material remaining. Explicit device conflicts block dispatch.
+- Queue upload, queue readback and start all bind the chosen feeding mode. A
+  changed remote `use_ams` or external feed prevents start.
+- Load changes use the same printer lock as dispatch. Device reports are read
+  again after upload, and ambiguous send results retain their receipts for
+  reconciliation. There is no automatic retry or transport switch.
+
+## Small, pinned dependency extensions
+
+`deploy/linux/bambuddy` derives from the existing pinned image. It adds
+`last_print_update` to the status schema and response, advancing it only after
+processing an inbound print-status report containing `gcode_state`. HTTP polling
+and command acknowledgments do not refresh it. No permissions, database schema,
+network mode or printer-control behavior change. An absent field retains legacy
+AMS timestamp handling; an explicitly zero/stale/invalid new field fails closed.
+The Docker build refuses changed upstream patch anchors.
+
+The original `bambu-printer-mcp@1.1.33` remains unmodified for existing models.
+`scripts/extend_a2l_inspector.py` creates an attributed GPL-2.0 sibling used only
+for A2L file inspection, with pinned source hashes and a receipt extension marker.
+It adds the model and its independent thermal limits, and recognizes bounded
+vendor forms present in the installed official A2L startup/printing G-code:
+`G390.7 M6 G4/G6 C3`, `G390.7 M7/M9 S1 Z2.5`, `M975 S1 R1 M1`, `SYNC R0 T…`,
+and the existing A1-family bounded `M109 H` wait form. Other forms remain rejected.
+The official startup-template comparison remains a separate required check.
+This is a local extension, not a claim of upstream A2L certification. These
+checks do not constitute complete motion/collision simulation.
+
+Hardware source: [Bambu Lab's A2L specification](https://blog.bambulab.com/bambu-lab-a2l-creative-playground-extra-large/)
+(checked 2026-11-17): 330 × 320 × 325 mm, 300 °C nozzle, 80 °C bed, no active
+chamber heater. Editable profiles cannot raise the thermal limits.
+
+Before changing dependency versions, review patch hashes/anchors, run the real
+inspector negative tests, existing AMS regression suite and official A2L offline
+slices. On the actual printer, verify external-feed IDs, fresh idle status,
+installed nozzle, storage, network/control permissions, first send and first
+layer. No printer is required for the simulated queue tests; those tests are
+never recorded as physical acceptance.

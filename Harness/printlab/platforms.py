@@ -19,6 +19,15 @@ def tool_defaults():
         blender = shutil.which('blender.exe') or str(next(iter(blenders), programs / 'Blender Foundation/Blender/blender.exe'))
         return {'slicer_path': slicer, 'blender_path': blender,
                 'slicer_profiles_path': str(Path(slicer).parent / 'resources/profiles')}
+    if sys.platform != 'darwin':
+        slicer = shutil.which('bambu-studio') or shutil.which('bambustudio') or '/usr/bin/bambu-studio'
+        profiles = next((path for path in (
+            Path('/opt/bambustudio/resources/profiles'),
+            Path('/usr/share/BambuStudio/resources/profiles'),
+            Path('/usr/share/bambustudio/resources/profiles'),
+        ) if path.is_dir()), Path('/usr/share/bambustudio/resources/profiles'))
+        return {'slicer_path': slicer, 'blender_path': shutil.which('blender') or '/usr/bin/blender',
+                'slicer_profiles_path': str(profiles)}
     return {'slicer_path': '/Applications/BambuStudio.app/Contents/MacOS/BambuStudio',
             'blender_path': '/Applications/Blender.app/Contents/MacOS/Blender',
             'slicer_profiles_path': '/Applications/BambuStudio.app/Contents/Resources/profiles'}

@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Bambu Studio CLI transport; server identity is pinned by deployment config."""
+import sys
+from slicer_bridge import client, Rejected
+
+try:
+    raise SystemExit(client(sys.argv[1:]))
+except (Rejected, OSError, ValueError) as error:
+    print('PrintLab slicer: ' + str(error), file=sys.stderr)
+    raise SystemExit(2)

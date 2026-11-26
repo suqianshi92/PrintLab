@@ -19,7 +19,8 @@ import math
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
-ROOT = Path(os.environ.get("PRINTLAB_ROOT", Path(__file__).resolve().parents[2])).expanduser().resolve()
+SOURCE_ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(os.environ.get("PRINTLAB_ROOT", SOURCE_ROOT)).expanduser().resolve()
 PROJECT_DIRS = ("Sources", "Design", "Exports", "Preview", "Print", "Review", "Sessions")
 PUBLIC_DIRS = {"Sources", "Design", "Exports", "Preview", "Print", "Review", "Sessions"}
 
@@ -250,7 +251,11 @@ def new_project(name, kind="functional", brief="", summary_text=""):
                 "created_at": stamp, "updated_at": stamp, "current_revision": None,
                 "bambuddy_project_id": None, "summary": summary_text, "latest_session": "Sessions/handoff.md"}
         write_json(p / "project.json", data)
+        # A workspace may retain its own templates; an external data directory
+        # otherwise uses the templates shipped with the installed workbench.
         template = ROOT / "Templates/Project"
+        if not template.is_dir():
+            template = SOURCE_ROOT / "Templates/Project"
         for source in template.rglob("*.md"):
             rel = source.relative_to(template)
             if rel.as_posix() not in {"brief.md", "decisions.md"} and rel.parts[0] not in PROJECT_DIRS:
@@ -494,6 +499,9 @@ def slice_project(pid, machine, process, filaments, revision=None, plate=1, mapp
     if manifest.get("verified") is not True or not manifest.get("checks") or any(v is not True for v in manifest["checks"].values()):
         raise WorkflowError("Slice requires a verified build with passing checks")
     validate_build_lineage(p, revision, manifest)
+    from . import feeding
+    if not mapping:
+        mapping = feeding.default_mapping()
     input_inspection = None
     if preserve_layout and input_3mf is None:
         raise WorkflowError("Preserving layout requires a manifest-bound controlled 3MF")
@@ -649,6 +657,9 @@ def job_fingerprint(p, jd, job):
         raise WorkflowError("Project revision changed; previous approval is stale")
     if not machine_profiles.single_nozzle_model(job.get('sliced_printer_model')) and (job.get("mapping", {}).get("fts_installed") is not False or fts_declaration() is not False):
         raise WorkflowError("FTS hardware declaration changed or is unconfirmed; previous route approval is invalid")
+    from . import feeding
+    if feeding.is_external(job.get('mapping', {})):
+        feeding.bound_record(job['mapping'], job.get('printer_id'), job.get('sliced_printer_model'))
     validate_3mf(jd / job["artifact"], job.get("plate", 1))
     current_source = revision_files(p, job["revision"])
     if current_source != job["source_hashes"]:
@@ -845,7 +856,7 @@ def library():
 
 def doctor():
     cfg = config()
-    required = {"builder": ROOT / "Harness/build_model.py", "slicer": Path(cfg.get("slicer_path", platforms.tool_defaults()["slicer_path"]))}
+    required = {"builder": SOURCE_ROOT / "Harness/build_model.py", "slicer": Path(cfg.get("slicer_path", platforms.tool_defaults()["slicer_path"]))}
     for k in ("cad_python", "blender_path"):
         required[k] = Path(cfg[k]) if cfg.get(k) else None
     from . import inspection

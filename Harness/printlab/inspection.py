@@ -32,7 +32,7 @@ def artifact_model(artifact, job):
             model = match[1] if match else None
     from .machine_profiles import model_id
     selected = {'X1 CARBON': 'x1c'}.get(model_id(model), model_id(model).lower().replace(' ', ''))
-    if selected not in {'p1s', 'p1p', 'p2s', 'x1c', 'x1e', 'a1', 'a1mini', 'h2d', 'h2s', 'h2c', 'x2d'}:
+    if selected not in {'p1s', 'p1p', 'p2s', 'x1c', 'x1e', 'a1', 'a1mini', 'a2l', 'h2d', 'h2s', 'h2c', 'x2d'}:
         raise core.WorkflowError('Independent inspection requires an identified supported printer model')
     return selected
 
@@ -42,6 +42,10 @@ def inspect(jd, job, *, timeout=90):
     # Implementation lives with the package, even when PRINTLAB_ROOT is a test workspace.
     harness = Path(__file__).resolve().parent.parent
     entry = harness.parent / 'Runtime/third-party/bambu-inspector/node_modules/bambu-printer-mcp/dist/index.js'
+    artifact = core.safe_path(jd, job['artifact'])
+    selected_model = artifact_model(artifact, job)
+    if selected_model == 'a2l':
+        entry = entry.parents[2] / 'bambu-printer-mcp-printlab-a2l/dist/index.js'
     node = shutil.which('node')
     if not node or not entry.is_file():
         raise core.WorkflowError('离线检查器未安装。运行 python scripts/install_inspector.py 后重试检查；未发送打印。')
@@ -89,7 +93,7 @@ def inspect(jd, job, *, timeout=90):
         except (ValueError, TypeError, AttributeError) as error:
             raise core.WorkflowError(f'独立离线检查失败：{error}') from None
         return {'ok': True, 'executed': False, 'phase': 'offline_inspection',
-                'inspection': receipt['inspection'], 'receipt': receipt, 'inspector_version': VERSION}
+                'inspection': receipt['inspection'], 'receipt': receipt, 'inspector_version': VERSION + ('+printlab-a2l-1' if model == 'a2l' else '')}
 
 
 def self_test():

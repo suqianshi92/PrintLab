@@ -6,6 +6,10 @@
 
 PrintLab 是阿方（Eric）在 E41 视频中使用的 3D 打印工作台与协作流程，面向 **Mac / Windows + Codex + 拓竹打印机**。你描述需求，Codex 协助选外形、建立模型、比较切片，再把版本、材料、打印记录和实物反馈保存在同一个工作空间。
 
+## 此 fork 的 Linux 服务器适配
+
+新增 Docker 工作台、独立数据目录、浏览器 CAD 查看、官方 Bambu Studio 切片接口和内部 Bambuddy 接入。部署方式见 [Linux 服务器说明](docs/LINUX_SERVER.md) 与 [三服务 Compose](compose.linux.yaml)。保留上游 Mac/Windows 入口；离线建模和切片验证不等同于实机发送验证。
+
 ## 看视频了解 PrintLab
 
 [![当 ChatGPT 接上 3D 打印机——阿方的 PrintLab 演示（中文）](https://i.ytimg.com/vi/q7G8J5Tz0aQ/hqdefault.jpg)](https://www.youtube.com/watch?v=q7G8J5Tz0aQ)
