@@ -62,8 +62,9 @@ The host deployment uses:
 
 `workspace/Runtime` is a real directory on the same SSD as the workspace. It
 contains private runtime state and is not served as a public project artifact.
-The old ZFS data and snapshots are retained only as migration rollback copies;
-no scheduled external backup is configured after the 2026-11-26 migration.
+After acceptance, obsolete PrintLab ZFS state, rollout copies and candidate images
+were removed at the user's request. Keep one recent complete manual backup and
+current verification evidence. No scheduled external backup is configured.
 
 Run application work as UID/GID 1000, and preserve LinuxServer's PUID/
 PGID startup mechanism for Studio rather than forcing its whole container to run
