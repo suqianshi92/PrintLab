@@ -88,6 +88,8 @@ def main():
         shutil.copy2(ROOT / 'AGENTS.md', workspace / 'AGENTS.md')
         environment = {**os.environ, 'PRINTLAB_ROOT': str(workspace), 'PYTHONUTF8': '1',
                        'PYTHONPATH': str(ROOT / 'Harness')}
+        subprocess.run([sys.executable, str(ROOT / 'scripts/init_workspace.py')],
+                       env=environment, check=True, capture_output=True)
         command = [sys.executable, '-X', 'utf8', '-m', 'printlab.cli']
         created = subprocess.check_output([*command, 'new', 'Windows 中文工作流验收',
                                           '--brief', '验证用途与尺寸记录'], env=environment)
