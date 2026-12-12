@@ -20,10 +20,11 @@ The UI currently uses Chinese labels. The exact labels below help you locate con
 | Ask about machines, filament, faults and accessories | Sarah chat | Updates device knowledge, material evidence and shopping list |
 | Install tools, diagnose connections, repair the workbench | Mike chat | Updates local configuration and verification records |
 | View projects, models, materials, history and handoffs | PrintLab web workbench | Displays data from the current workspace |
-| Capture a new idea | “新想法” (New idea), then “复制需求到对话” (Copy requirements to chat) | Paste into the task-group chat; the agent creates the project |
+| Create a project | “新想法” (New idea) → “创建项目” (Create project) | Opens the new project with its ID and brief |
+| Compare colors | Project → “设计配色” (Design colors) | Click a part, choose a swatch and compare [agent proposals](DESIGN_COLORS.md) |
 | Start a specific prepared print | Task checks and start control under “待打印” (Prepared prints) | Uses current device state, clear-plate confirmation and task-specific authorization |
 
-The page displays agent outputs through shared files. Chats handle requirements, tools and project updates. The New idea control produces a prompt to paste; the project enters the gallery only after the agent acts on it.
+If you would like to discuss the idea first, choose “复制需求到对话” to copy a prompt without creating a project. If you already created it, give the agent the existing ID. If the browser loses the response after saving, use the retry button in the same tab so the same request can be recognized.
 
 ## Create your first object
 

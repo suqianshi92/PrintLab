@@ -40,6 +40,9 @@ def capability(report):
     if kind == 'bambuddy_queue':
         from . import queue_sender
         return queue_sender.capability(report)
+    if kind == 'bambu_native':
+        from . import native_sender
+        return native_sender.capability(report)
     if kind == 'bambu_studio':
         try:
             from . import studio_bridge
@@ -48,7 +51,7 @@ def capability(report):
             return result
         except (ImportError, AttributeError):
             return {'available': False, 'kind': kind, 'message': '官方 Studio 独立发送脚本尚未验证，当前只能保存和核验待打印件'}
-    # Keep native mode changes out of this feature; a new transport needs its own review.
+    # Unknown transports fail closed.
     return {'available': False, 'kind': kind, 'message': '这个打印包尚未准备独立发送通道'}
 
 def check(pid, jid, *, owner=None):
@@ -170,6 +173,9 @@ def _run(op):
             if result['transport'].get('kind') == 'bambuddy_queue':
                 from . import queue_sender
                 result = queue_sender.dispatch(pid, jid)
+            elif result['transport'].get('kind') == 'bambu_native':
+                from . import native_sender
+                result = native_sender.dispatch(pid, jid)
             else:
                 result = studio_bridge.dispatch(pid, jid)
         except studio_bridge.BeforeSendError:

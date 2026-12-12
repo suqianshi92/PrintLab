@@ -1,49 +1,55 @@
-# X2D 最终制作 Review
+# Final manufacturing review
 
-- 日期、项目、设计修订、输入3MF/切片任务与校验：待填写
-- 当前目标与锁定功能/外观/材料：待填写
-- 现有材料、实际供料和设备条件：待实时核对
+The filename is retained for existing links. Apply this template to the actual supported printer; mark hardware-specific items not applicable with a reason.
 
-## 推荐与比较
+- Date, project, design revision, input 3MF/slice task and hashes:
+- Confirmed purpose, protected geometry, appearance and material requirements:
+- Actual printer, available materials, feeding setup and observation time:
+- Review status: not started / needs changes / accepted within stated limits:
 
-| 评估项 | 采用/不采用及理由 | 质量/可靠性收益 | 总时间/耗料代价 | 证据与未验证项 |
-|---|---|---|---|---|
-| 摆放、层向与功能强度 | 待评估 | 待评估 | 待试算 | 待填写 |
-| 支撑覆盖、拆除与异材接触层 | 待评估 | 待评估 | 待试算 | 待填写 |
-| 主/辅喷头与AMS/外挂路线 | 待评估 | 待评估 | 待试算 | 待填写 |
-| 局部层高/壁厚/接缝/必要校准 | 待评估 | 待评估 | 待试算 | 待填写 |
+## Alternatives
 
-## 必填：打印效率判断
+| Item | Adopted or declined, with reason | Quality/reliability benefit | Total time/material cost | Evidence and uncertainty |
+| --- | --- | --- | --- | --- |
+| Orientation, layer direction and functional strength | | | | |
+| Support coverage, contact and removal access | | | | |
+| Part/plate splits and material changes | | | | |
+| Nozzle/feeder roles, where supported | | | | |
+| Layer height, walls, seams and necessary calibration | | | | |
 
-- 本次主要耗时来源及实际统计/刀路依据：待填写
-- 已有设备/材料/供料可利用的改进：待填写
-- 必须保留的外观、握感、接口、强度和表面要求：待填写
+## Print-time assessment
 
-| 基准/候选 | 工程与切片证据/hash | 每盘时间与全部盘总时长 | 总料重及支撑/冲刷代价 | 换盘次数、等待/后处理 | 质量取舍及结论 |
-|---|---|---|---|---|---|
-| 基准 | 待填写 | 待试算 | 待试算 | 未知不记0 | 待填写 |
-| 有希望的优化（若无，说明理由） | 待填写 | 待试算 | 待试算 | 待填写 | 待填写 |
+- Main time costs and evidence from the actual slice/toolpath:
+- Available hardware/material/process alternatives worth comparing:
+- Interfaces, strength, handling and surface requirements that must remain:
 
-- 采用哪项、预计省时多少；不采用其余方案的理由：待填写
-- 是否已把选中诊断方案转成正式受检包（区分试算、正式包、已下发）：待填写
-- 全套总时长是切片估算还是实打；人工等待、装配、实物质量未验证项：待填写
+| Baseline/candidate | Project/slice evidence and hash | Time per plate and total | Main/support/purge material | Plate changes, waiting and post-processing | Quality tradeoff and decision |
+| --- | --- | --- | --- | --- | --- |
+| Baseline | | | | Unknown time is not zero | |
+| Promising alternative, or reason none is useful | | | | | |
 
-## 最终实际切片核对
+- Selected alternative and expected savings; reasons for declining others:
+- Conversion from diagnostic slice to a formal checked package:
+- Estimates versus measured print time; unverified handling and physical quality:
 
-材料英文品牌/系列/颜色/料号、对象与支撑/接触层分配、物理喷头映射、层预览、共同打印范围、时间和分项用量：待填写。
+## Final sliced package
 
-是否需要澄清会实质改变目标的选择：待填写。
-状态：未开始；不能仅凭模板存在标记已review。
+- Material brand/series/color/product identifier and actual supply evidence:
+- Object/support/interface assignments and compatibility evidence:
+- Physical nozzle/feeder mapping, plate, layer preview and material usage:
+- Support and tool removal access; bridge endpoints and spans:
+- Required user decision that would materially change the goal, if any:
+- Source, geometry-only 3MF, editable slicer project and sliced package identified separately:
 
-Review不构成打印授权。具体打印包另按现有用户确认/清板/新鲜状态/单次执行流程。
+## Optional multi-feeder or multi-nozzle checks
 
-## X2D 双 AMS 与辅助支撑配置核对（适用时填写）
+- Installed connections, mappings and observation time:
+- Available slots, selected spools, material profile identities and remaining-supply evidence:
+- Reason for using or declining specialized support contact material:
+- Object/support/interface → material profile → logical nozzle → physical/firmware extruder → feeder slot or external spool:
+- Actual comparison of surface quality, support removal, reliability, time and waste:
+- Device diagnostics, required connection mode, sending-route verification and remaining uncertainty:
 
-- 当前设备的 AMS、主辅喷嘴与外挂实际连接、映射及读取时间：
-- 本机可用主料位、选定料卷与材料 profile，库存及余量读取依据：
-- 采用/不采用右辅专用接触层的理由；GFS05与support标记1、实际专用配置/参数及设备ID核对：
-- 对象/支撑/接触层→profile ID→logical喷嘴→firmware挤出机→AMS槽/外挂槽逐项记录：
-- 质量/拆支撑/可靠性与总时间、主体/支撑/冲刷废料的实际试切片比较：
-- HMS与developer_mode当前读回、通信执行路径核验、尚未验证项：
+A material family label, a dedicated-support profile and the physical spool identity are separate facts. Check flexible-material compatibility and feeding routes using this machine's and material's instructions. Unsupported hardware features are not assumed.
 
-设备 family、专用支撑 profile 与实际料卷身份分别核对。柔性料兼容性和供料路径按本机及材料官方说明验证。物理检查、通信验证和当前任务批准分别记录。
+The template's existence does not establish a completed review. Review does not authorize printing: the specific package still requires current approval, plate-clear evidence, fresh readiness checks and single-dispatch handling.

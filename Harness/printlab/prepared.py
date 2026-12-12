@@ -118,6 +118,8 @@ def register(pid, jid, *, title=None, parts=None, note=None):
     p, jd = core.project_path(pid), core.job_path(pid, jid)
     job = core.read_json(jd / 'job.json')
     pid = core.read_json(p / 'project.json')['id']
+    from . import ingest
+    ingest.require_preview(p, job.get('revision'))
     if job.get('project_id') != pid or job.get('id') != jid:
         raise core.WorkflowError('任务身份不匹配')
     if job.get('state') not in PREPARED_STATES or (jd / 'dispatch.json').exists():
@@ -369,8 +371,16 @@ def check(pid, jid, *, client=None, inspector=None):
                 nozzle_ok = (isinstance(expected, list) and len(expected) == len(actual) and bool(actual)
                              and all(_number(a) == _number(b) and _number(a) is not None for a, b in zip(expected, actual)))
                 expected_types = (inspection or {}).get('inspection', {}).get('nozzleTypes')
+                # Public inspector v1.1.33 returns diameters/flow but no metal
+                # type. Require an explicit fingerprint-bound job declaration
+                # in that case; never derive the expectation from live telemetry.
+                bound_types = job.get('mapping', {}).get('nozzle_types')
+                if expected_types is None:
+                    expected_types = bound_types
+                type_binding_ok = (bound_types is None or bound_types == expected_types)
                 actual_types = [{'HS01': 'hardened_steel', 'SS01': 'stainless_steel'}.get(n.get('nozzle_type')) for n in status.get('nozzles', [])]
-                nozzle_ok = nozzle_ok and expected_types == actual_types and all(actual_types)
+                nozzle_ok = (nozzle_ok and type_binding_ok and isinstance(expected_types, list)
+                             and expected_types == actual_types and all(actual_types))
                 record('nozzles', '喷嘴规格', nozzle_ok, '实际喷嘴直径和类型与切片一致', '实际喷嘴规格未知或不符')
                 def quantity():
                     from . import feeding

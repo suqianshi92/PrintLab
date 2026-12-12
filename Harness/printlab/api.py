@@ -1,18 +1,19 @@
 """Studio server with same-origin, explicitly confirmed prepared-print controls."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Literal
 from contextlib import asynccontextmanager, suppress
 import asyncio
 import logging
 
 from fastapi import FastAPI, HTTPException, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, UUID4
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, bambuddy, core, shop, history
 from .prepared_api import router as prepared_router, _session
-from . import project_delete
+from . import project_delete, color_api
 
 @asynccontextmanager
 async def lifespan(app):
@@ -68,7 +69,7 @@ async def security_headers(request, call_next):
 @app.get("/api/health")
 def health():
     return {"ok": True, "version": __version__, "read_only": False,
-            "features": ["native-observation-v2", "material-slots-v2", "confirmation-card", "traceable-retry", "print-history-v1", "prepared-print-v1", "project-delete-v1"]}
+            "features": ["native-observation-v2", "material-slots-v2", "confirmation-card", "traceable-retry", "print-history-v1", "prepared-print-v1", "project-delete-v1", "color-design-v1", "project-create-v1"]}
 
 
 @app.get('/api/history')
@@ -88,6 +89,29 @@ def onboarding_status():
 @app.get("/api/projects")
 def projects():
     return {"projects": core.list_projects()}
+
+
+class CreateProject(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID4
+    name: str = Field(min_length=1, max_length=120, pattern=r"^[^\x00-\x1f]+$")
+    kind: Literal["functional", "sculpture"]
+    summary: str = Field(max_length=2000)
+    brief: str = Field(max_length=2000 + 2 + 4000)  # Purpose, paragraph break and notes
+
+
+@app.post("/api/projects", status_code=201)
+def create_project(body: CreateProject, request: Request):
+    _session(request, write=True)
+    try:
+        project = core.new_project(body.name.strip(), body.kind, body.brief, body.summary,
+                                   request_id=str(body.request_id))
+    except core.WorkflowError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (OSError, ValueError):
+        logging.getLogger("printlab").exception("Could not save a new project")
+        raise HTTPException(409, "Could not save the project. Check workspace permissions and templates.") from None
+    return {"id": project["id"]}
 
 
 @app.get("/api/projects/{pid}")
@@ -179,6 +203,7 @@ def document(relative: str):
 
 
 app.include_router(prepared_router)
+app.include_router(color_api.router)
 
 # Mount last so a SPA route cannot shadow an API endpoint.
 dist = core.SOURCE_ROOT / "Harness/studio/dist"

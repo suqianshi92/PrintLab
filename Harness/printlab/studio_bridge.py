@@ -192,6 +192,9 @@ def open_preview_panel(studio_pid, title):
         return _run('open-panel', studio_pid, title)
 
 
+LOADING_WINDOW_TITLES = {'载入中...', 'Loading...'}
+
+
 def _launch_preview(artifact, title, before):
     """One launch, then observations only. Preserve all existing Studio instances."""
     subprocess.run(['/usr/bin/open','-n','-a',BUNDLE,'--args',str(artifact)], check=True, timeout=10)
@@ -199,7 +202,8 @@ def _launch_preview(artifact, title, before):
     while time.monotonic()<deadline:
         observed = _run('probe')
         matches = [i for i in observed.get('instances', []) if i['pid'] not in before
-                   and any(w['title'] == title for w in i['windows'])]
+                   and any(w['title'] == title for w in i['windows'])
+                   and not any(w['title'] in LOADING_WINDOW_TITLES for w in i['windows'])]
         if len(matches) == 1:
             return matches[0]['pid']
         if len(matches) > 1:
@@ -225,8 +229,8 @@ def open_preview_file(path, expected_sha256):
         raise core.WorkflowError('Artifact changed')
     with core.lock('studio-bridge'):
         observed = window_status()
-        if observed.get('studio_version') != STUDIO_VERSION:
-            raise core.WorkflowError('Studio 版本变更，需重新验证界面适配器')
+        if not observed.get('studio_version'):
+            raise core.WorkflowError('未检测到已安装的 Bambu Studio')
         if not observed.get('accessibility') or not observed.get('screen_capture'):
             raise core.WorkflowError('PrintLab发送助手需要辅助功能和屏幕读取权限')
         if not observed.get('session_on_console') or observed.get('screen_locked'):
@@ -247,6 +251,7 @@ def open_preview_file(path, expected_sha256):
         title = opened.name.removesuffix('.3mf')
         target = _launch_preview(opened, title, {i['pid'] for i in observed.get('instances', [])})
         return {'opened_preview': True, 'studio_pid': target, 'window_title': title,
+                'studio_version': observed.get('studio_version'),
                 'artifact_sha256': expected_sha256, 'sent': False,
                 'preview_file':str(opened), 'preview_sha256':opened_sha256,
                 'preservation':preservation,
@@ -282,6 +287,57 @@ def _job_supported(job):
     if job.get('curr_bed_type') != 'Textured PEI Plate': reasons.append('脚本当前仅验证纹理 PEI 板')
     if job.get('sliced_printer_model') not in {'Bambu Lab X2D', 'X2D'}: reasons.append('脚本当前仅验证 X2D')
     return reasons
+
+
+def diagnose(pid=None, jid=None):
+    """Offline route diagnosis: no helper launch, network, reservation or send.
+
+    Static compatibility is not permission or live device readiness.
+    """
+    if (pid is None) != (jid is None):
+        raise core.WorkflowError('请同时提供 --project 与 --job')
+    blockers = []
+    version = None
+    if sys.platform != 'darwin':
+        blockers.append('本机 Studio 自动发送助手仅支持 macOS')
+    else:
+        try:
+            with (Path(BUNDLE) / 'Contents/Info.plist').open('rb') as stream:
+                version = plistlib.load(stream).get('CFBundleShortVersionString')
+            if version != STUDIO_VERSION:
+                blockers.append(f'Studio 实际版本 {version}，发送助手仅适配 {STUDIO_VERSION}；需要重新验证界面适配器')
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            blockers.append('无法读取已安装的 Bambu Studio 版本')
+    if pid is not None:
+        jd = core.job_path(pid, jid)
+        job = core.read_json(jd / 'job.json')
+        if not job:
+            raise core.WorkflowError('未找到具体打印任务')
+        blockers.extend(_job_supported(job))
+        if (jd / 'HOLD-DO-NOT-PRINT.md').exists():
+            blockers.append('该任务保留暂缓打印标记')
+        if (jd / 'dispatch.json').exists() or (jd / 'studio-send-claimed.json').exists():
+            blockers.append('已有发送或占用记录，只能核对结果，不得再次发送')
+    return {'transport': 'bambu_studio_script', 'headless': False,
+            'requires_desktop': True, 'requires_agent_computer_use': False,
+            'installed_studio_version': version, 'supported_studio_version': STUDIO_VERSION,
+            'static_compatible': not blockers, 'live_readiness_checked': False,
+            'executed': False, 'command_sent': False, 'blockers': blockers,
+            'message': '；'.join(blockers) if blockers else '静态范围匹配；仍需核验助手权限、具体批准和实时设备材料'}
+
+
+def send_approved(pid, jid, *, execute=False):
+    """Agent entry to the same one-shot helper used by the workbench.
+
+    Default is offline diagnosis only. Execution never creates approval: dispatch
+    reuses official preflight, immutable artifact checks, reservation and locks.
+    """
+    diagnosis = diagnose(pid, jid)
+    if not execute:
+        return diagnosis
+    if diagnosis['blockers']:
+        raise BeforeSendError(diagnosis['message'])
+    return dispatch(pid, jid)
 
 
 def capability(pid=None, jid=None):

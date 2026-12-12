@@ -31,9 +31,12 @@ def main():
             assert not any(n.startswith(('PrintLab/Runtime/','PrintLab/Project/')) for n in archive.namelist())
             required = {'Harness/printlab/preview_recovery.py', 'Harness/tools/recover_studio_covers.py',
                         'docs/PREVIEW_RECOVERY.md', 'Harness/tests/test_preview_recovery.py',
+                        'Harness/printlab/colors.py', 'Harness/printlab/color_api.py', 'Harness/printlab/color_check.py',
+                        'Harness/printlab/color_mcp.py', 'Harness/studio/src/ColorStudio.jsx', 'Harness/studio/src/ColorModel.jsx',
+                        'Harness/studio/src/IdeaModal.jsx', 'docs/DESIGN_COLORS.md',
                         'Harness/printlab/project_delete.py', 'Harness/studio/src/DeleteProject.jsx'}
             assert required <= {name.removeprefix('PrintLab/') for name in archive.namelist()}
-            assert not any('/PrintHistory/' in name or name.endswith(('.3mf', '.stl', '.step', '.blend'))
+            assert not any('/PrintHistory/' in name or name.lower().endswith(('.glb', '.3mf', '.stl', '.step', '.blend'))
                            or '/node_modules/' in name or '/vendor/' in name for name in archive.namelist())
             archive.extractall(temporary)
             if sys.platform != 'win32':
@@ -50,7 +53,8 @@ def main():
         assert route_result['preferred_route'] == 'official_studio' and not route_result['ready_to_print']
         # Real default inspector, not an injected successful return.
         subprocess.run([str(python), '-m', 'pytest', 'Harness/tests/test_public_inspector.py', 'Harness/tests/test_preview_recovery.py',
-                        'Harness/tests/test_project_delete.py', '-q'],
+                        'Harness/tests/test_project_delete.py', 'Harness/tests/test_color_mcp.py',
+                        'Harness/tests/test_colors.py', 'Harness/tests/test_color_check.py', '-q'],
                        cwd=target, env=env, check=True, timeout=180)
         subprocess.run([str(python), 'scripts/verify_onboarding.py'], cwd=target, env=env, check=True, timeout=120)
         config = target / 'Runtime/config.json'

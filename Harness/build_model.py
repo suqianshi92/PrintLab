@@ -180,7 +180,7 @@ def main():
     data = {'engine':args.engine,'revision':args.revision,'built_at':datetime.now(timezone.utc).isoformat(),
             'units':{'parameters':'mm','geometry_engine':'mm' if args.engine == 'cadquery' else 'm','stl':'mm','glb':'m'},'dimensions_mm':[round(float(x),3) for x in mesh.extents],
             'volume_mm3':round(float(mesh.volume),3),'checks':checks,'verified':all(checks.values()),
-            'target_build_envelope': envelope,
+            'target_build_envelope': envelope, 'preview_required': True,
             'verification_limits':['No full wall-thickness or mechanical load analysis','Physical fit and print quality require a test print'],
             'tools':version,'source_sha256':{str(f.relative_to(project)):digest(f) for f in sorted(src.rglob('*')) if f.is_file() and '__pycache__' not in f.parts},
             'artifacts':{str(f.relative_to(project)):digest(f) for d in [out,preview] for f in sorted(d.glob('*')) if f.is_file()}}

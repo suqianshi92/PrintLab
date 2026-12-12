@@ -8,6 +8,10 @@ When the user supplies this repository and asks for installation, read the READM
 
 Paths are relative to the repository root. Use one persistent local workspace. Replace example project IDs with IDs actually returned by commands. Communicate in the user's preferred language; some detailed references and the workbench UI remain Chinese, as documented in [language coverage](LANGUAGE.md).
 
+## Shared design colors
+
+During design, read `printlab colors get PROJECT_ID` before proposing materials. Use the [design colors protocol](DESIGN_COLORS.md) and the workspace's `colors_*` MCP tools or CLI to define concept parts, propose inventory-based palettes and reread the user's confirmed design. Preserve named mesh nodes and recheck after geometry changes. A color confirmation does not authorize printing. If the user wants MCP, configure only this workspace and verify the project list. CLI access works without editing any host configuration.
+
 ## Download and install
 
 Identify the OS first. On Windows, install with `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1` and start with the same invocation of `scripts/start.ps1`. In Bash examples below, replace `./Harness/bin/printlab` with `powershell -NoProfile -ExecutionPolicy Bypass -File .\Harness\bin\printlab.ps1`, and `Runtime/venv/bin/python` with `Runtime/venv/Scripts/python.exe`. See the [Windows guide](WINDOWS.md).

@@ -54,7 +54,7 @@ def main():
                 assert len(executables) == 1, 'Expected one official Studio executable'
                 executable = executables[0]
                 profiles = executable.parent/'resources/profiles'
-            result = slice_probe(root, executable, profiles, output)
+            result = verify_probe(root, executable, profiles, output)
             matrix = []
             for model, process, filament in [('A1', 'A1', 'A1'), ('A1 mini', 'A1M', 'A1M'),
                     ('P1S', 'X1C', 'P1S 0.4 nozzle'), ('X1 Carbon', 'X1C', 'X1C')]:
@@ -62,7 +62,7 @@ def main():
                 evidence = output / 'studio-machine-matrix' / model.replace(' ', '-')
                 directory.mkdir()
                 evidence.mkdir(parents=True, exist_ok=True)
-                row = slice_probe(directory, executable, profiles, evidence, [
+                row = verify_probe(directory, executable, profiles, evidence, [
                     ('machine', f'Bambu Lab {model} 0.4 nozzle'),
                     ('process', f'0.20mm Standard @BBL {process}'),
                     ('filament', f'Bambu PLA Basic @BBL {filament}')])
@@ -76,6 +76,29 @@ def main():
         finally:
             if mounted:
                 subprocess.run(['hdiutil', 'detach', str(mount)], check=True, capture_output=True, timeout=60)
+
+
+def verify_probe(root, executable, profiles, output, selected=None):
+    """Allow one isolated Windows CI retry across the entire offline matrix."""
+    try:
+        return slice_probe(root, executable, profiles, output, selected)
+    except subprocess.TimeoutExpired as exc:
+        if sys.platform != 'win32' or os.environ.get('GITHUB_ACTIONS') != 'true':
+            raise
+        marker = ROOT / 'Runtime/verification/studio-timeout.json'
+        # Keep original logs and never reuse settings, partial models or toolpaths.
+        if marker.exists():
+            raise
+        stage = 'slice' if '--slice' in exc.cmd else 'export'
+        info = {'profile': (selected or [('machine', 'X2D')])[0][1],
+                'stage': stage, 'timeout_seconds': exc.timeout}
+        marker.write_text(json.dumps(info, indent=2), encoding='utf-8')
+        print(f"::warning::Offline Studio timeout {info}. Retrying once in a clean directory.", flush=True)
+        fresh, evidence = root / 'retry', output / 'retry'
+        fresh.mkdir()
+        evidence.mkdir()
+        result = slice_probe(fresh, executable, profiles, evidence, selected)
+        return {**result, 'recovered_offline_timeout': info}
 
 
 def slice_probe(root, executable, profiles, output, selected=None):

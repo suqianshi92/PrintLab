@@ -18,13 +18,20 @@ func fail(_ s: String, code: String = "validation_failed", stage: String = "vali
 func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
     var result: CFTypeRef?; AXUIElementCopyAttributeValue(e,name as CFString,&result); return result
 }
-func accessibleWindows(_ pid: pid_t) throws -> [AXUIElement] {
+func accessibleWindowsResult(_ pid: pid_t) -> (windows: [AXUIElement]?, axError: Int32) {
     let ax = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(ax, 2)
     var value: CFTypeRef?
     let result = AXUIElementCopyAttributeValue(ax, kAXWindowsAttribute as CFString, &value)
-    guard result == .success, let list = value as? [AXUIElement] else {
-        try fail("Cannot read Studio windows (AX error \(result.rawValue))",
+    if result == .success, let list = value as? [AXUIElement] {
+        return (list, 0)
+    }
+    return (nil, result.rawValue)
+}
+func accessibleWindows(_ pid: pid_t) throws -> [AXUIElement] {
+    let outcome = accessibleWindowsResult(pid)
+    guard let list = outcome.windows else {
+        try fail("Cannot read Studio windows (AX error \(outcome.axError))",
                  code:"ax_windows_unavailable", stage:"window_discovery")
     }
     return list
@@ -64,11 +71,29 @@ func ipcArguments(_ original:[String]) throws -> [String] {
     responseURL=output;ipcRequestID=id
     return args
 }
-func windows(_ pid: pid_t) -> [[String:Any]] {
-    return ((try? accessibleWindows(pid)) ?? []).map { w in
+func probeWindows(_ pid: pid_t) -> (windows: [[String:Any]], axOk: Bool, axError: Int32) {
+    let outcome = accessibleWindowsResult(pid)
+    guard let list = outcome.windows else {
+        return ([], false, outcome.axError)
+    }
+    let items: [[String:Any]] = list.map { w in
         ["title":(attr(w,kAXTitleAttribute) as? String ?? ""),
          "minimized":(attr(w,kAXMinimizedAttribute) as? Bool ?? false),
          "edited":(attr(w,"AXEdited") as? Bool ?? false)]
+    }
+    return (items, true, 0)
+}
+func visibleWindowsForPID(_ pid: pid_t) -> [[String:Any]] {
+    let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements], kCGNullWindowID) as? [[String:Any]] ?? []
+    return infos.compactMap { info -> [String:Any]? in
+        guard (info[kCGWindowOwnerPID as String] as? Int) == Int(pid),
+              let layer = info[kCGWindowLayer as String] as? Int, [0,8].contains(layer) else {
+            return nil
+        }
+        return ["window_id":info[kCGWindowNumber as String] as? Int ?? -1,
+                "title":info[kCGWindowName as String] as? String ?? "",
+                "layer":layer,
+                "bounds":info[kCGWindowBounds as String] as? [String:Double] ?? [:]]
     }
 }
 func probe() -> [String:Any] {
@@ -77,7 +102,15 @@ func probe() -> [String:Any] {
     return ["ok":true,"session_on_console":session["kCGSSessionOnConsoleKey"] as? Bool ?? false,"screen_locked":session["CGSSessionScreenIsLocked"] as? Bool ?? false,"accessibility":AXIsProcessTrusted(),"screen_capture":CGPreflightScreenCaptureAccess(),
             "helper_bundle_id":Bundle.main.bundleIdentifier ?? "unbundled","helper_app_path":Bundle.main.bundlePath,
             "studio_version":Bundle(path:"/Applications/BambuStudio.app")?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
-            "instances":apps.map { ["pid":Int($0.processIdentifier),"active":$0.isActive,"windows":windows($0.processIdentifier)] }]
+            "instances":apps.map { app -> [String:Any] in
+                let pid = app.processIdentifier
+                let ax = probeWindows(pid)
+                var entry: [String:Any] = ["pid":Int(pid),"active":app.isActive,"hidden":app.isHidden,
+                                           "ax_ok":ax.axOk,"windows":ax.windows,
+                                           "visible_windows":visibleWindowsForPID(pid)]
+                if !ax.axOk { entry["ax_error"] = Int(ax.axError) }
+                return entry
+            }]
 }
 func target(_ pid:pid_t) throws -> NSRunningApplication {
     guard AXIsProcessTrusted() else {try fail("Accessibility permission missing for this process", code:"accessibility_denied", stage:"permissions")}
@@ -103,7 +136,13 @@ func snapshot(_ pid:pid_t,_ title:String,raise:Bool=false) throws -> [String:Any
     let matches=try accessibleWindows(pid).filter {(attr($0,kAXTitleAttribute) as? String)==title}
     guard matches.count==1 else {try fail("Exact accessible window is absent or ambiguous", code:matches.isEmpty ? "ax_window_missing" : "ax_window_ambiguous", stage:"window_discovery")}
     if raise {
+        if app.isHidden {
+            app.unhide()
+        }
         app.activate(options:[.activateAllWindows])
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, 2)
+        AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         if attr(matches[0], kAXMinimizedAttribute) as? Bool == true {
             let restored = AXUIElementSetAttributeValue(matches[0], kAXMinimizedAttribute as CFString, kCFBooleanFalse)
             guard restored == .success else {
@@ -166,19 +205,85 @@ func snapshot(_ pid:pid_t,_ title:String,raise:Bool=false) throws -> [String:Any
         guard let best=observation.topCandidates(1).first else{return nil};let b=observation.boundingBox
         var greenCount=0; var greenX=0.0
         if let crop=cg.cropping(to:CGRect(x:b.minX*Double(cg.width),y:(1-b.maxY)*Double(cg.height),width:b.width*Double(cg.width),height:b.height*Double(cg.height))) {
-            let bitmap=NSBitmapImageRep(cgImage:crop)
-            for y in 0..<bitmap.pixelsHigh { for x in 0..<bitmap.pixelsWide {
-                if let c=bitmap.colorAt(x:x,y:y)?.usingColorSpace(.deviceRGB),c.greenComponent>0.35,c.greenComponent>c.redComponent+0.12,c.greenComponent>c.blueComponent+0.08 {greenCount += 1;greenX += Double(x)/Double(bitmap.pixelsWide)}
-            }}
+            let cw = crop.width, ch = crop.height
+            if cw > 0 && ch > 0 {
+                var pixels = [UInt8](repeating: 0, count: cw * ch * 4)
+                let colorSpace = CGColorSpaceCreateDeviceRGB()
+                if let ctx = CGContext(data: &pixels, width: cw, height: ch, bitsPerComponent: 8,
+                                       bytesPerRow: cw * 4, space: colorSpace,
+                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                    ctx.draw(crop, in: CGRect(x: 0, y: 0, width: cw, height: ch))
+                    let invW = 1.0 / Double(cw)
+                    for y in 0..<ch {
+                        let row = y * cw * 4
+                        for x in 0..<cw {
+                            let i = row + x * 4
+                            let r = Double(pixels[i]) / 255.0
+                            let g = Double(pixels[i + 1]) / 255.0
+                            let bl = Double(pixels[i + 2]) / 255.0
+                            if g > 0.35 && g > r + 0.12 && g > bl + 0.08 {
+                                greenCount += 1
+                                greenX += Double(x) * invW
+                            }
+                        }
+                    }
+                }
+            }
         }
-        return ["text":best.string,"confidence":Double(best.confidence),"x":Double(b.minX),"y":Double(1-b.maxY),"width":Double(b.width),"height":Double(b.height),"green_pixels":greenCount,"green_center_x":greenCount>0 ? greenX/Double(greenCount) : -1]
+        var token: [String:Any] = ["text":best.string,"confidence":Double(best.confidence),"x":Double(b.minX),"y":Double(1-b.maxY),"width":Double(b.width),"height":Double(b.height),"green_pixels":greenCount,"green_center_x":greenCount>0 ? greenX/Double(greenCount) : -1]
+        if best.string != "打印单盘", best.string.hasSuffix("打印单盘"),
+           let range = best.string.range(of: "打印单盘", options: .backwards),
+           let sub = try? best.boundingBox(for: range)?.boundingBox {
+            token["label_bounds"] = ["x":Double(sub.minX),"y":Double(1-sub.maxY),"width":Double(sub.width),"height":Double(sub.height)]
+        }
+        return token
     }
     return ["ok":true,"pid":Int(pid),"window_id":wid,"title":title,"bounds":bounds,"width":cg.width,"height":cg.height,"window_recovery_requested":raise,
             "sha256":SHA256.hash(data:cg.dataProvider!.data! as Data).map{String(format:"%02x",$0)}.joined(),"observed_at":capturedAt,"tokens":tokens,
             "active":NSWorkspace.shared.frontmostApplication?.processIdentifier == pid]
 }
+func isIconOnlyPrefix(_ prefix: Substring) -> Bool {
+    return !prefix.unicodeScalars.contains { scalar in
+        CharacterSet.alphanumerics.contains(scalar) ||
+        (0x4E00...0x9FFF).contains(scalar.value) ||
+        (0x3400...0x4DBF).contains(scalar.value)
+    }
+}
+func printPlateToken(_ shot: [String:Any]) throws -> [String:Any] {
+    guard let tokens = shot["tokens"] as? [[String:Any]] else {
+        try fail("Unique exact button text not recognized: 打印单盘", code:"button_not_recognized", stage:"before_input")
+    }
+    let exact = tokens.filter { ($0["text"] as? String) == "打印单盘" && ($0["confidence"] as? Double ?? 0) >= 0.5 }
+    if exact.count == 1 {
+        return exact[0]
+    }
+    let prefixed = tokens.filter { token in
+        guard let text = token["text"] as? String, text.hasSuffix("打印单盘"),
+              (token["confidence"] as? Double ?? 0) >= 0.25,
+              (token["green_pixels"] as? Int ?? 0) >= 60,
+              (token["x"] as? Double ?? 0) >= 0.70,
+              (token["y"] as? Double ?? 1) <= 0.15 else {
+            return false
+        }
+        let prefix = text.dropLast("打印单盘".count)
+        return isIconOnlyPrefix(prefix)
+    }
+    guard prefixed.count == 1 else {
+        try fail("Unique exact button text not recognized: 打印单盘", code:"button_not_recognized", stage:"before_input")
+    }
+    var target = prefixed[0]
+    if let labelBounds = target["label_bounds"] as? [String:Double],
+       let lx = labelBounds["x"], let ly = labelBounds["y"],
+       let lw = labelBounds["width"], let lh = labelBounds["height"],
+       lw > 0, lh > 0 {
+        target["x"] = lx; target["y"] = ly; target["width"] = lw; target["height"] = lh
+    }
+    target["text"] = "打印单盘"
+    target["confidence"] = 1.0
+    return target
+}
 func clickToken(_ shot:[String:Any],_ text:String) throws {
-    guard let pid=shot["pid"] as? Int,let bounds=shot["bounds"] as? [String:Double],let tokens=shot["tokens"] as? [[String:Any]],let observed=shot["observed_at"] as? Double,Date().timeIntervalSince1970-observed<2 else {try fail("Stale observation")}
+    guard let pid=shot["pid"] as? Int,let bounds=shot["bounds"] as? [String:Double],let tokens=shot["tokens"] as? [[String:Any]],let observed=shot["observed_at"] as? Double,Date().timeIntervalSince1970-observed<5 else {try fail("Stale observation")}
     let hits=tokens.filter{($0["text"] as? String)==text && ($0["confidence"] as? Double ?? 0)>=0.5}
     guard hits.count==1,let b=hits.first,let x=b["x"] as? Double,let y=b["y"] as? Double,let w=b["width"] as? Double,let h=b["height"] as? Double else {try fail("Unique exact button text not recognized: \(text)", code:"button_not_recognized", stage:"before_input")}
     RunLoop.current.run(until:Date(timeIntervalSinceNow:0.01))
@@ -268,7 +373,9 @@ do {
         let shot=try snapshot(pid,args[2],raise:mode != "snapshot")
         if mode=="open-panel" {
             guard args[2].hasSuffix(".gcode"),!args[2].contains("*") else {try fail("Only exact sliced job preview may open send panel")}
-            try clickToken(shot,"打印单盘")
+            var panelShot = shot
+            panelShot["tokens"] = [try printPlateToken(shot)]
+            try clickToken(panelShot,"打印单盘")
             let deadline = Date(timeIntervalSinceNow:5)
             var opened = false
             repeat {

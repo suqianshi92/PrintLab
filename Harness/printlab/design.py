@@ -10,6 +10,19 @@ CONTRACT = "Review/design-target.json"
 VIEWS = ("front", "back", "left", "right", "top", "bottom", "front_quarter", "back_quarter")
 
 
+def _confirmed_view_set_waiver(contract, primary_hash):
+    """Waive only intermediate concept views, never actual-model release review."""
+    waiver = contract.get("view_set_waiver")
+    schema = contract.get("schema_version", 1)
+    return (type(schema) is int and schema >= 3 and isinstance(waiver, dict)
+            and waiver.get("status") == "confirmed"
+            and waiver.get("waived_stage") == "concept_three_view_sets"
+            and isinstance(primary_hash, str) and bool(primary_hash)
+            and waiver.get("primary_sha256") == primary_hash
+            and all(isinstance(waiver.get(key), str) and waiver[key].strip()
+                    for key in ("quote", "source", "occurred_at")))
+
+
 def check(pid, stage="views", revision=None, reference=None):
     pp = core.project_path(pid)
     path = pp / CONTRACT
@@ -31,7 +44,13 @@ def check(pid, stage="views", revision=None, reference=None):
     primary = d.get("appearance_primary", {})
     primary_path = asset(primary, "appearance_primary")
     primary_hash = primary.get("sha256")
-    for mechanical in d.get("mechanical_sources", []):
+    waived = _confirmed_view_set_waiver(d, primary_hash)
+    if "view_set_waiver" in d and not waived:
+        issues.append("Concept view waiver is incomplete, unconfirmed, or bound to a different target")
+    mechanical_sources = d.get("mechanical_sources", [])
+    if waived and (not isinstance(mechanical_sources, list) or not mechanical_sources):
+        issues.append("Concept waiver requires explicit SHA-bound mechanical sources")
+    for mechanical in mechanical_sources if isinstance(mechanical_sources, list) else []:
         asset(mechanical, "mechanical_source")
     selection = d.get("selection", {})
     if selection.get("status") != "confirmed" or not selection.get("quote") or not selection.get("source"):
@@ -62,32 +81,10 @@ def check(pid, stage="views", revision=None, reference=None):
         if not isinstance(required, list) or len(required) < 3 or len(set(required)) != len(required) or any(v not in VIEWS for v in required):
             issues.append("At least three distinct supported view directions are required")
             required = list(VIEWS)
-        vr = d.get("view_consistency_review", {})
-        if vr.get("primary_sha256") != primary_hash or vr.get("status") != "accepted" or not vr.get("reviewer") or not vr.get("findings"):
-            issues.append("Concept view consistency has not been accepted against the locked target")
         if d.get("unresolved_conflicts"):
             issues.append("Unresolved view/geometry conflicts remain")
-        views = d.get("concept_views", {})
-        if d.get("schema_version", 1) >= 3:
-            sets = d.get("three_view_sets", {})
-            chosen = d.get("view_set_selection", {})
-            if len(sets) != 4:
-                issues.append("Four three-view candidate sets must be offered before the final selection")
-            if chosen.get("status") != "confirmed" or not chosen.get("quote") or not chosen.get("source") or chosen.get("set_id") not in sets:
-                issues.append("User has not selected one complete three-view set")
-            selected = sets.get(chosen.get("set_id"), {})
-            if selected.get("primary_sha256") != primary_hash:
-                issues.append("Selected three-view set belongs to a different appearance target")
-            views = selected.get("views", {})
-        identities = []
-        for name in required:
-            v = views.get(name, {})
-            asset(v, f"concept_view.{name}")
-            if v.get("primary_sha256") != primary_hash or v.get("review_status") != "accepted":
-                issues.append(f"concept_view.{name}: not accepted or wrong target")
-            identities.append((v.get("sha256"), str(v.get("crop_ltrb"))))
-        if len(set(identities)) != len(required):
-            issues.append("Different view labels reuse identical image regions")
+        if not waived:
+            _check_concept_views(d, required, primary_hash, asset, issues)
     if stage == "release":
         if not revision or not re.fullmatch(r"v\d{3,}", revision):
             issues.append("Release requires a vNNN revision")
@@ -112,6 +109,8 @@ def check(pid, stage="views", revision=None, reference=None):
             if not isinstance(model_views, list) or len(model_views) < 3 or len(set(model_views)) != len(model_views) or any(v not in VIEWS for v in model_views):
                 issues.append("Actual model must include at least three distinct supported view directions")
                 model_views = required
+            if waived and not {"front", "right", "top"} <= set(model_views):
+                issues.append("A waived concept stage still requires actual front/right/top renders")
             for name in model_views:
                 r = review.get("renders", {}).get(name, {})
                 asset(r, f"actual_render.{name}")
@@ -119,8 +118,36 @@ def check(pid, stage="views", revision=None, reference=None):
                     issues.append(f"actual_render.{name}: not bound to reviewed model")
     return {"status": "passed" if not issues else "blocked", "stage": stage,
             "issues": issues, "target": primary, "contract": CONTRACT,
+            "concept_view_waiver_applied": waived,
             "limits": "Checks file roles and review provenance; does not independently prove visual correspondence, fit, strength or printability",
             "print_authorized": False}
+
+
+def _check_concept_views(d, required, primary_hash, asset, issues):
+    vr = d.get("view_consistency_review", {})
+    if vr.get("primary_sha256") != primary_hash or vr.get("status") != "accepted" or not vr.get("reviewer") or not vr.get("findings"):
+        issues.append("Concept view consistency has not been accepted against the locked target")
+    views = d.get("concept_views", {})
+    if d.get("schema_version", 1) >= 3:
+        sets = d.get("three_view_sets", {})
+        chosen = d.get("view_set_selection", {})
+        if len(sets) != 4:
+            issues.append("Four three-view candidate sets must be offered before the final selection")
+        if chosen.get("status") != "confirmed" or not chosen.get("quote") or not chosen.get("source") or chosen.get("set_id") not in sets:
+            issues.append("User has not selected one complete three-view set")
+        selected = sets.get(chosen.get("set_id"), {})
+        if selected.get("primary_sha256") != primary_hash:
+            issues.append("Selected three-view set belongs to a different appearance target")
+        views = selected.get("views", {})
+    identities = []
+    for name in required:
+        v = views.get(name, {})
+        asset(v, f"concept_view.{name}")
+        if v.get("primary_sha256") != primary_hash or v.get("review_status") != "accepted":
+            issues.append(f"concept_view.{name}: not accepted or wrong target")
+        identities.append((v.get("sha256"), str(v.get("crop_ltrb"))))
+    if len(set(identities)) != len(required):
+        issues.append("Different view labels reuse identical image regions")
 
 
 def require_if_configured(pid, stage, revision=None, reference=None):

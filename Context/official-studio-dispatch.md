@@ -1,14 +1,22 @@
-# 官方 Bambu Studio 发送
+# Official Bambu Studio dispatch
 
-首次使用先读 `docs/PRINTING.md`，核对本机软件版本、语言、机型、材料和发送助手的支持范围。
+Read `docs/PRINTING.md` and verify the actual operating system, Studio version/language, printer, materials and helper support. Do not use an old successful configuration as evidence for a changed installation.
 
-1. 读取任务交接、当前版本、已有派发回执与设备状态。遇到未决任务先对账。
-2. 确认当前模型/切片/材料与用户的打印要求一致，记录当前清板事实。
-3. 使用 `printlab studio-copy --help` 从未发送任务生成单盘官方发送包，保存工具路径和文件比对。
-4. `printlab approve` 绑定具体文件、设备和材料。保留实际确认时间。
-5. 用官方 Studio 打开这份唯一任务名的包，核对切片预览、机型、板型、喷嘴与 AMS 映射。
-6. `printlab submit` 预检，通过后 `submit --execute` 预约同一个任务，Agent 在返回的有效窗口内点击一次发送。
-7. `printlab reconcile` 读回匹配任务，另外核实实际出料和首层。超时或结果不明时先查询设备。
-8. 完成后登记实物反馈，下一盘需要重新取件清板。
+## Diagnose before controlling windows
 
-工作台“待打印”页通过专用 macOS 发送助手执行时，同样使用这套文件绑定、批准、锁与回执。首次使用者需要为自己的机器构建并授权发送助手。内置能力检查根据实际环境返回可用范围。
+Run `printlab studio-bridge diagnose --project PROJECT --job JOB` for an offline compatibility check. It does not open Studio, connect to the printer, approve or send. A static match does not establish system permission or current device readiness. Existing receipts, send claims or holds must be resolved before another send.
+
+The workbench and `printlab studio-bridge send --project PROJECT --job JOB` share the same helper. Without `--execute`, the CLI diagnoses only. With `--execute`, it uses the existing specific approval, fresh preflight, file binding and one-shot reservation. **Do not separately reserve the task before calling this helper**, because the helper owns that sequence. The helper still needs a supported graphical desktop and the user's system permissions; it is not a headless native network transport.
+
+## Supported helper or manual UI fallback
+
+1. Read the project's handoff, current revision, existing dispatch receipts and live device state. Reconcile an unresolved task first.
+2. Confirm that the model/slice/materials match the user's specific print request and record current plate-clear evidence with its actual time.
+3. Where needed, use `printlab studio-copy --help` to prepare an official-app package from an unsent job. Preserve the file comparison and task association.
+4. Bind `printlab approve` to the exact package, device and materials. Do not refresh an old confirmation's timestamp merely by recording it again.
+5. Use the supported helper entry above. If the helper cannot handle the current combination, inspect the bounded fallback in `docs/STUDIO_COMPUTER_USE.md` instead of pretending helper support exists.
+6. For the separately controlled official UI path only: open the exact uniquely named sliced package, verify its preview, printer, plate, nozzles and feed mapping; run `printlab submit` preflight and then `submit --execute` to reserve one UI send. Click once within the returned window and reconcile the same task. This reservation workflow is an alternative to the helper, not a preliminary step for it.
+7. Use `printlab reconcile` to read back the matching task. Verify extrusion and the first layer separately. If a timeout or uncertain outcome occurs, inspect the original task and device; do not send through another route.
+8. Record physical feedback after completion. Remove the part and clear the plate before another job.
+
+Each installation must build and explicitly authorize its own macOS helper where supported. Unsupported Studio versions, feeding combinations or operating systems remain unsupported even if an offline diagnosis or source-code test passes. A native X2D route uses a different, independently installed locked toolchain; it does not expand this helper's compatibility.

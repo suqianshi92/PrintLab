@@ -257,53 +257,107 @@ def reserve_project_id(number):
         write_json(ROOT / "Project/.id-high-water.json", number)
 
 
-def new_project(name, kind="functional", brief="", summary_text=""):
+def _project_folders(base):
+    """Reserve IDs on disk even when a project's gallery summary cannot load."""
+    folders = {}
+    for folder in base.iterdir():
+        match = re.match(r"P([0-9]{3,})-", folder.name, re.IGNORECASE)
+        if not match or not (folder.is_symlink() or folder.is_dir()):
+            continue
+        number = int(match.group(1))
+        if number in folders:
+            raise WorkflowError(f"Multiple folders use P{number:03}. Resolve the duplicate project ID first.")
+        folders[number] = folder
+    return folders
+
+
+def new_project(name, kind="functional", brief="", summary_text="", *, request_id=None):
     if kind not in {"functional", "sculpture"}:
         raise WorkflowError("Invalid project kind")
     slug = re.sub(r"[^\w\-\u4e00-\u9fff]+", "-", name.strip()).strip("-_")[:64]
     if not slug:
         raise WorkflowError("Project name required")
     with lock():
-        ids = [int(p["id"][1:]) for p in list_projects()]
-        number = max(project_id_floor(), max(ids, default=0)) + 1
+        base = safe_path(ROOT, "Project", require_file=False)
+        base.mkdir(parents=True, exist_ok=True)
+        folders = _project_folders(base)
+        creation = None
+        if request_id:
+            # A browser may lose the response after the project reaches disk.
+            # Replay the same save without allocating a second project ID.
+            payload = json.dumps([name, kind, brief, summary_text]).encode("utf-8")
+            creation = {"id": request_id, "sha256": hashlib.sha256(payload).hexdigest()}
+            for folder in folders.values():
+                metadata = folder / "project.json"
+                if folder.is_symlink() or metadata.is_symlink() or metadata.resolve() != metadata:
+                    continue
+                project = read_json(metadata, {})
+                if not isinstance(project, dict):
+                    raise WorkflowError("Invalid project metadata. Check Projects.")
+                previous = project.get("creation_request")
+                if isinstance(previous, dict) and previous.get("id") == request_id:
+                    if previous != creation:
+                        raise WorkflowError("This request already saved a different project brief. Check Projects.")
+                    if project.get("id") != folder.name.split("-", 1)[0]:
+                        raise WorkflowError("The saved project ID differs from its folder. Check Projects.")
+                    return project
+        number = max(project_id_floor(), max(folders, default=0)) + 1
         pid = f"P{number:03}"
-        p = ROOT / "Project" / f"{pid}-{slug}"
-        p.mkdir(parents=True, exist_ok=False)
-        for d in PROJECT_DIRS:
-            (p / d).mkdir()
-        stamp = now()
-        data = {"id": pid, "name": name, "slug": slug, "status": "designing", "kind": kind,
-                "created_at": stamp, "updated_at": stamp, "current_revision": None,
-                "bambuddy_project_id": None, "summary": summary_text, "latest_session": "Sessions/handoff.md"}
-        write_json(p / "project.json", data)
-        # A workspace may retain its own templates; an external data directory
-        # otherwise uses the templates shipped with the installed workbench.
-        template = ROOT / "Templates/Project"
-        if not template.is_dir():
-            template = SOURCE_ROOT / "Templates/Project"
-        for source in template.rglob("*.md"):
-            rel = source.relative_to(template)
-            if rel.as_posix() not in {"brief.md", "decisions.md"} and rel.parts[0] not in PROJECT_DIRS:
-                continue
-            text = safe_path(template, rel.as_posix()).read_text(encoding="utf-8").replace("{{project_name}}", name)
-            target = p / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding="utf-8")
-        if not (p / "brief.md").exists():
-            (p / "brief.md").write_text(f"# {name}\n\n待补充：用途、实测尺寸、材料与完成标准。\n", encoding="utf-8")
-        if brief:
-            with (p / "brief.md").open("a") as f:
-                f.write("\n## 初始需求\n\n" + brief + "\n")
-        if not (p / "decisions.md").exists():
-            (p / "decisions.md").write_text("# 已确认决定\n\n尚无设计或打印批准。\n", encoding="utf-8")
-        (p / "Sessions" / "handoff.md").write_text("# 接手\n\n已建立项目。尚未建模、切片或批准打印。下一步：补齐需求。\n", encoding="utf-8")
-        choice_example = template / "Review/taste-choice.example.json"
-        if choice_example.is_file():
-            write_json(p / "Review/taste-choice.example.json", read_json(safe_path(template, "Review/taste-choice.example.json")))
-        publication_template = template / "Review/Publication/record.json"
-        if publication_template.is_file():
-            write_json(p / "Review/Publication/record.json", read_json(safe_path(template, "Review/Publication/record.json")))
+        destination = base / f"{pid}-{slug}"
+        if destination.exists() or destination.is_symlink():
+            raise WorkflowError("The new project folder already exists. Check Projects.")
+        # Publish only complete projects. A failed template copy leaves no
+        # partial record for the gallery or the next CLI invocation to read.
+        with tempfile.TemporaryDirectory(prefix=".creating-", dir=base) as stage:
+            folder = Path(stage) / "project"
+            folder.mkdir()
+            data = _initialize_project(folder, pid, name, slug, kind, brief, summary_text, creation)
+            folder.rename(destination)
         return data
+
+
+def _initialize_project(p, pid, name, slug, kind, brief, summary_text, creation):
+    for d in PROJECT_DIRS:
+        (p / d).mkdir()
+    stamp = now()
+    data = {"id": pid, "name": name, "slug": slug, "status": "designing", "kind": kind,
+            "created_at": stamp, "updated_at": stamp, "current_revision": None,
+            "bambuddy_project_id": None, "summary": summary_text, "latest_session": "Sessions/handoff.md"}
+    if creation:
+        data["creation_request"] = creation
+    write_json(p / "project.json", data)
+    template = ROOT / "Templates/Project"
+    if not template.is_dir():
+        template = SOURCE_ROOT / "Templates/Project"
+    for source in template.rglob("*.md"):
+        rel = source.relative_to(template)
+        if rel.as_posix() not in {"brief.md", "decisions.md"} and rel.parts[0] not in PROJECT_DIRS:
+            continue
+        text = safe_path(template, rel.as_posix()).read_text(encoding="utf-8").replace("{{project_name}}", name)
+        target = p / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    if not (p / "brief.md").exists():
+        (p / "brief.md").write_text(f"# {name}\n\nRecord the intended use, measured dimensions, materials, and acceptance criteria.\n", encoding="utf-8")
+    if brief:
+        path = p / "brief.md"
+        template_text = path.read_text(encoding="utf-8")
+        title, _, rest = template_text.partition("\n")
+        if not title.startswith("# "):
+            # Preserve custom front matter and heading-free templates.
+            title, rest = template_text, ""
+        rest = rest.lstrip("\n")
+        path.write_text(f"{title}\n\n## Initial Requirements\n\n{brief}\n\n{rest}", encoding="utf-8")
+    if not (p / "decisions.md").exists():
+        (p / "decisions.md").write_text("# Confirmed Decisions\n\nDesign and print approvals are pending.\n", encoding="utf-8")
+    (p / "Sessions" / "handoff.md").write_text("# Initial Handoff\n\nProject created. Confirm the requirements before modeling, slicing, and requesting print approval.\n", encoding="utf-8")
+    choice_example = template / "Review/taste-choice.example.json"
+    if choice_example.is_file():
+        write_json(p / "Review/taste-choice.example.json", read_json(safe_path(template, "Review/taste-choice.example.json")))
+    publication_template = template / "Review/Publication/record.json"
+    if publication_template.is_file():
+        write_json(p / "Review/Publication/record.json", read_json(safe_path(template, "Review/Publication/record.json")))
+    return data
 
 
 def context(pid=None):
@@ -338,6 +392,10 @@ def context(pid=None):
     result['onboarding'] = onboarding.view(inventory=result['materials'])
     from . import taste
     result["taste"] = taste.summary(pid)
+    if pid and safe_path(p, 'Review/colors.json', require_file=False).is_file():
+        from . import colors
+        design_colors = colors.get(pid, with_palette=False)
+        result['colors'] = {k:v for k,v in design_colors.items() if k != 'history'}
     for p in paths:
         rel = p.relative_to(ROOT).as_posix()
         if p.is_file():
@@ -527,6 +585,8 @@ def slice_project(pid, machine, process, filaments, revision=None, plate=1, mapp
     from . import feeding
     if not mapping:
         mapping = feeding.default_mapping()
+    from . import ingest
+    ingest.require_preview(p, revision)
     input_inspection = None
     if preserve_layout and input_3mf is None:
         raise WorkflowError("Preserving layout requires a manifest-bound controlled 3MF")

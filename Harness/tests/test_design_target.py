@@ -168,3 +168,79 @@ def test_formal_build_cannot_skip_user_three_view_choice(locked):
     core.write_json(p / design.CONTRACT, d)
     with pytest.raises(core.WorkflowError, match="User has not selected"):
         core.build("P001", "v003", "blender")
+
+
+def waived_contract(locked):
+    p, d = three_view_contract(locked)
+    d['mechanical_sources'] = [locked[2]('Sources/interface.3mf')]
+    for key in ('three_view_sets', 'view_set_selection', 'concept_views', 'view_consistency_review'):
+        d.pop(key, None)
+    d['view_set_waiver'] = {'status': 'confirmed', 'waived_stage': 'concept_three_view_sets',
+        'primary_sha256': d['appearance_primary']['sha256'], 'quote': 'Synthetic explicit waiver',
+        'source': 'offline test, never real approval', 'occurred_at': '2026-11-29T10:46:00+08:00'}
+    core.write_json(p / design.CONTRACT, d)
+    return p, d
+
+
+def test_explicit_waiver_skips_only_concept_stage(locked):
+    waived_contract(locked)
+    assert design.check('P001', 'views')['status'] == 'passed'
+    assert design.check('P001', 'release', 'v003')['status'] == 'blocked'
+    make_release(locked)
+    r = design.check('P001', 'release', 'v003')
+    assert r['status'] == 'passed' and r['concept_view_waiver_applied'] is True
+    assert r['print_authorized'] is False
+
+
+@pytest.mark.parametrize('field,value', [('quote', None), ('quote', '  '), ('quote', 1),
+    ('source', ''), ('occurred_at', ''), ('status', 'pending'), ('primary_sha256', 'wrong'),
+    ('waived_stage', 'release')])
+def test_waiver_missing_or_wrong_fields_fail_closed(locked, field, value):
+    p, d = waived_contract(locked)
+    d['view_set_waiver'][field] = value
+    core.write_json(p / design.CONTRACT, d)
+    make_release(locked)
+    assert design.check('P001', 'release', 'v003')['status'] == 'blocked'
+
+
+@pytest.mark.parametrize('waiver', [None, [], 'confirmed', True])
+def test_nonobject_waiver_cannot_bypass_views(locked, waiver):
+    p, d = waived_contract(locked); d['view_set_waiver'] = waiver
+    core.write_json(p / design.CONTRACT, d)
+    assert design.check('P001', 'views')['status'] == 'blocked'
+
+
+def test_waiver_does_not_apply_to_legacy_schema(locked):
+    p, d = waived_contract(locked); d['schema_version'] = 2
+    core.write_json(p / design.CONTRACT, d)
+    assert design.check('P001', 'views')['status'] == 'blocked'
+
+
+@pytest.mark.parametrize('sources', [None, [], 'not-a-source-list'])
+def test_waiver_requires_mechanical_source_evidence(locked, sources):
+    p,d=waived_contract(locked);d['mechanical_sources']=sources
+    core.write_json(p/design.CONTRACT,d)
+    assert design.check('P001','views')['status']=='blocked'
+
+
+@pytest.mark.parametrize('change', ['primary', 'selection', 'mechanical', 'features', 'conflict',
+    'model', 'model_binding', 'render', 'render_binding', 'appearance', 'feature_review', 'model_views'])
+def test_waiver_preserves_all_actual_model_and_target_guards(locked, change):
+    p, d = waived_contract(locked); asset = locked[2]
+    mechanical = asset('Sources/interface.3mf');d['mechanical_sources'] = [mechanical]
+    if change == 'selection':d['selection']['status'] = 'pending'
+    if change == 'features':d['features'] = d['features'][:2]
+    if change == 'conflict':d['unresolved_conflicts'] = ['actual CAD conflict']
+    if change == 'model_views':d['required_model_views'] = ['back', 'left', 'bottom']
+    core.write_json(p / design.CONTRACT, d)
+    _, _, review = make_release(locked)
+    if change in ['primary', 'mechanical', 'model', 'render']:
+        entry = {'primary': d['appearance_primary'], 'mechanical': mechanical,
+                 'model': review['model'], 'render': review['renders']['front']}[change]
+        (p / entry['path']).write_bytes(b'changed asset')
+    if change == 'model_binding':review['model']['path'] = mechanical['path']
+    if change == 'render_binding':review['renders']['front']['model_sha256'] = 'wrong'
+    if change == 'appearance':review['appearance'] = 'pending'
+    if change == 'feature_review':review['features']['palm']['result'] = 'unknown'
+    core.write_json(p / 'Review/design-gates/v003.json', review)
+    assert design.check('P001', 'release', 'v003')['status'] == 'blocked'

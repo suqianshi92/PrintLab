@@ -37,6 +37,24 @@ def artifact_model(artifact, job):
     return selected
 
 
+def _find_node(harness):
+    # launchd's PATH may find a broken Homebrew binary while the CLI finds the
+    # verified runtime. Use the same hash-bound runtime in both environments.
+    toolchain = core.read_json(harness / 'native-toolchain.json', {})
+    pinned = toolchain.get('node', {})
+    if pinned.get('path'):
+        if not Path(pinned['path']).is_file() or not os.access(pinned['path'], os.X_OK):
+            raise core.WorkflowError('Pinned inspector Node binary is unavailable; no inspection started')
+        if not pinned.get('sha256') or core.digest(Path(pinned['path'])) != pinned['sha256']:
+            raise core.WorkflowError('Pinned inspector Node binary changed; no inspection started')
+        if os.access(pinned['path'], os.X_OK):
+            return pinned['path']
+    found = shutil.which('node')
+    if found:
+        return found
+    return None
+
+
 def inspect(jd, job, *, timeout=90):
     from .native import _terminate_group
     # Implementation lives with the package, even when PRINTLAB_ROOT is a test workspace.
@@ -46,7 +64,7 @@ def inspect(jd, job, *, timeout=90):
     selected_model = artifact_model(artifact, job)
     if selected_model == 'a2l':
         entry = entry.parents[2] / 'bambu-printer-mcp-printlab-a2l/dist/index.js'
-    node = shutil.which('node')
+    node = _find_node(harness)
     if not node or not entry.is_file():
         raise core.WorkflowError('离线检查器未安装。运行 python scripts/install_inspector.py 后重试检查；未发送打印。')
     artifact = core.safe_path(jd, job['artifact'])

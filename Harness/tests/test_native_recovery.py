@@ -90,13 +90,20 @@ def test_timeout_terminates_child_process_group_and_cleans_environment(tmp_path,
     (tmp_path/'Harness').mkdir()
     jd=tmp_path/'job';jd.mkdir();(jd/'print.3mf').write_text('not a real print')
     escaped=tmp_path/'escaped'
-    # Python stands in for Node and spawns a child that would write a marker if it survived.
-    child="import time;from pathlib import Path;time.sleep(0.7);Path(%r).write_text('escaped')"%str(escaped)
+    cleanup_returned=tmp_path/'cleanup_returned'
+    # A slow taskkill may legitimately finish after a fixed child sleep. Check
+    # that descendants cannot act *after cleanup returns*, not during cleanup.
+    # The deadline also bounds a leaked child's lifetime if this test fails.
+    child=("import time\nfrom pathlib import Path\n"
+           "signal=Path(%r)\ndeadline=time.monotonic()+10\n"
+           "while not signal.exists() and time.monotonic()<deadline:\n    time.sleep(0.01)\n"
+           "if signal.exists():\n    Path(%r).write_text('escaped')\n")%(str(cleanup_returned),str(escaped))
     script="import os,subprocess,sys,time\nassert 'NODE_OPTIONS' not in os.environ\nsubprocess.Popen([sys.executable,'-c',%r])\ntime.sleep(4)\n"%child
     (tmp_path/'Harness/native-client.mjs').write_text(script)
     monkeypatch.setenv('NODE_OPTIONS','--pretend-injected')
     job={'artifact':'print.3mf','artifact_sha256':'test','plate':1,'id':'Jtest','mapping':{'ams_mapping':[0]}}
     with pytest.raises(core.WorkflowError,match='process group'):
         native.run_client(jd,job,'check',timeout=0.2)
+    cleanup_returned.write_text('cleanup finished')
     time.sleep(0.8)
     assert not escaped.exists()

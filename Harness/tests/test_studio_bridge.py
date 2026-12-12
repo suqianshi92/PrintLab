@@ -296,8 +296,43 @@ class StudioBridgeTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), b'original')
             self.assertFalse(result['sent'])
             self.assertEqual(result['studio_pid'],456)
+            self.assertEqual(result['studio_version'], bridge.STUDIO_VERSION)
             self.assertNotEqual(result['preview_file'],str(source))
             launch.assert_called_once_with(Path(result['preview_file']), 'A1.gcode', {123})
+
+    def test_open_file_works_on_newer_studio_version_and_rejects_missing_studio(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(core, 'ROOT', Path(root)), \
+                patch.object(bridge, '_launch_preview', return_value=789) as launch:
+            source = Path(root)/'A1-29.gcode.3mf'
+            source.write_bytes(b'slice')
+            digest = core.digest(source)
+            with patch.object(bridge, 'window_status', return_value={'studio_version': ''}):
+                with self.assertRaisesRegex(core.WorkflowError, 'Bambu Studio'):
+                    bridge.open_preview_file(source, digest)
+            launch.assert_not_called()
+            observed = {'studio_version': '02.09.02.62', 'accessibility': True,
+                        'screen_capture': True, 'session_on_console': True, 'screen_locked': False,
+                        'instances': [{'pid': 123}]}
+            def prepare(src, dst):
+                dst.write_bytes(b'preview')
+                return {'gcode_and_settings_identical': True, 'resliced': False}
+            with patch.object(bridge, 'window_status', return_value=observed), \
+                    patch.object(bridge.official, 'sliced_only', side_effect=prepare):
+                result = bridge.open_preview_file(source, digest)
+            self.assertEqual(result['studio_pid'], 789)
+            self.assertEqual(result['studio_version'], '02.09.02.62')
+            self.assertFalse(result['sent'])
+            launch.assert_called_once()
+
+    def test_launch_preview_waits_for_loading_modal_to_clear(self):
+        loading = {'pid': 456, 'windows': [{'title': '载入中...'}, {'title': 'A1.gcode'}]}
+        loading_en = {'pid': 456, 'windows': [{'title': 'Loading...'}, {'title': 'A1.gcode'}]}
+        ready = {'pid': 456, 'windows': [{'title': 'A1.gcode'}]}
+        with patch.object(bridge.subprocess, 'run') as launch, \
+                patch.object(bridge, '_run', side_effect=[{'instances': [loading]}, {'instances': [loading_en]}, {'instances': [ready]}]), \
+                patch.object(bridge.time, 'sleep'):
+            self.assertEqual(bridge._launch_preview(Path('A1.gcode.3mf'), 'A1.gcode', {123}), 456)
+            launch.assert_called_once()
 
     def test_launch_preview_ignores_existing_instance_and_launches_once(self):
         old = {'pid':123, 'windows':[{'title':'A1.gcode'}]}

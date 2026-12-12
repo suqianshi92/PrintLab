@@ -1,0 +1,20 @@
+.idea-dialog {width:min(560px, calc(100% - 32px)); color:var(--text); overscroll-behavior:contain}
+.idea-dialog::backdrop {background:#0d1a145c; backdrop-filter:blur(4px)}
+html:has(.idea-dialog:modal) {overflow:hidden}
+.idea-dialog .modal-heading {margin-bottom:10px}
+.idea-dialog .modal-intro {line-height:1.6; margin-bottom:20px}
+.idea-kind {display:flex; gap:24px; border:0; margin:0 0 20px; padding:0; min-width:0}
+.idea-kind legend {font-size:13px; font-weight:500; margin-bottom:6px; padding:0}
+.idea-kind label {display:flex; gap:8px; align-items:center; font-size:14px; min-height:32px; cursor:pointer}
+.idea-kind input {accent-color:var(--accent); width:16px; height:16px; margin:0}
+.idea-actions {display:flex; flex-wrap:wrap; gap:10px}
+.idea-actions .button {flex:1 1 180px; white-space:normal}
+.idea-feedback {padding:12px 16px; margin:0 0 16px; border-radius:8px; background:var(--accent-soft); overflow-wrap:anywhere}
+.idea-feedback p,.idea-feedback button {font-size:13px; line-height:1.6}
+.idea-feedback button {margin-top:6px; text-decoration:underline}
+@media (max-width:480px) {
+  .idea-dialog {padding:20px}
+  .idea-dialog .field,.idea-kind {margin-bottom:14px}
+  .idea-actions {flex-direction:column-reverse}
+  .idea-actions .button {flex:auto}
+}

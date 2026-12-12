@@ -22,6 +22,12 @@ On Mac, run `bash scripts/setup.sh`. On Windows, run `powershell -NoProfile -Exe
 
 Recheck the files and device for tasks approved before upgrading. If the file or material mapping changed, obtain confirmation for the current task.
 
+## Design colors in v0.7.0
+
+After rebuilding the workbench and restarting the server, open an existing project and choose **设计配色**. No bulk conversion is needed. The first edit creates `Review/colors.json` inside that project. Keep this file when moving a project or rolling back. The original models and slices remain unchanged.
+
+Run `./Harness/bin/printlab colors projects` and compare the project IDs with the gallery. For [MCP](DESIGN_COLORS.md), point the client to the same workspace and restart its connection. A fresh installation can try reference swatches with no printer configured. Check a new revision before carrying a design forward.
+
 ## Roll back
 
 Stop the new workbench and preserve project/task records created after the upgrade. Extract the old source into a separate directory and rebuild dependencies using that version's setup script. Restore into the backup-verification directory first and check SHA-256 before migrating the appropriate data. Check projects and device connections; retain the newer directory to recover recent records.
@@ -53,3 +59,7 @@ The default README and core installation/agent guides are now in English. Chines
 The read-only `dispatch-plan` command assesses the route before recommending permissions. Queue startup checks the file, plate and materials; previously approved tasks do not automatically switch routes.
 
 A1 without AMS / using Ext still uses Studio fallback; this combination has no new automatic dispatch adapter. If Studio has already sliced the correct file, continue that print there without upgrading solely for troubleshooting. Upgrade when you want the newer route planning/window helper. Downloading a ZIP does not automatically upgrade an existing workspace.
+
+## v0.6.0: shared workflow synchronization
+
+See [workflow migration](WORKFLOW_SYNC.md). Preserve local preferences and equipment records; merge current route policy separately from historical observations. New builds/imports require hash-bound previews. Historical jobs keep their original approval fingerprints. Geometry import does not retain original author settings. External observed jobs need their original Bambuddy endpoint recorded before automatic archive reconciliation; do not infer it from a newly configured service.
