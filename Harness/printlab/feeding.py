@@ -69,7 +69,9 @@ def default_mapping():
             or record.get('model') != machine_profiles.model_id(selected)
             or record.get('bambuddy_url') != core.config().get('bambuddy_url')):
         return {}
-    return {'transport': 'bambuddy_queue', 'use_ams': False, 'ams_mapping': [254],
+    from . import linux_studio
+    transport = 'bambu_studio' if linux_studio.enabled() and record['model'] == 'A2L' else 'bambuddy_queue'
+    return {'transport': transport, 'use_ams': False, 'ams_mapping': [254],
             'extruder_mapping': [0], 'routing_verified': True,
             'external_spool_sha256': saved['sha256'], 'filament_types': [record['material']],
             'filament_colours': [record['color']], 'material_display_names': [record['name']],

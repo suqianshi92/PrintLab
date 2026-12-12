@@ -16,6 +16,7 @@ services:
       PRINTLAB_CAD_PUBLIC_URL: https://cad.home.wt
       PRINTLAB_BAMBUDDY_URL: http://bambuddy:8000
       PRINTLAB_BAMBUDDY_PUBLIC_URL: ""
+      PRINTLAB_STUDIO_EXTERNAL: "1"
       PRINTLAB_SLICER_URL: http://bambustudio:8790
       PRINTLAB_SLICER_TOKEN_FILE: /data/printlab/workspace/Runtime/private/slicer.token
       PRINTLAB_SLICER_ENGINE_SHA256: d267ad0b4589c46cb18f49e2414f87a529b446dc992cb6ab8a728fe43f549eb8

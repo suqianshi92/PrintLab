@@ -4,6 +4,55 @@ The Bambuddy queue adapter supports an explicitly selected external single spool
 on A1, A1 mini, A2L, P1S and X1 Carbon. Existing AMS jobs retain their original
 checks and mappings. Software support is not evidence of a physical print.
 
+## Linux A2L via the official Studio desktop
+
+With `PRINTLAB_STUDIO_EXTERNAL=1`, use the SSH host CLI for this route. Keep
+Bambuddy read-only and preserve the cloud connection. The web workbench can
+show the project and job. Only the SSH agent runs the final action.
+
+1. Review the current verified revision and check for unresolved prints. Save
+   the official single-plate project as `Print/REV/PID-REV-unique-name.3mf`.
+   Open this saved file in Studio, slice, inspect the result, and leave the
+   final send dialog in the foreground. Use a new task name for a reprint.
+2. The agent runs the following before asking for print approval. Use the
+   actual project, revision and verified physical bed. Add `--check-only`
+   to test without registering a job. The default registers a J-numbered job
+   containing the exact session G-code and a copy of the source project.
+   A normal headless slice cannot authorize an unrelated GUI slice.
+
+   ```sh
+   printlab studio-bind "$PID" --file "Print/$REV/$PID-$REV-$NAME.3mf" --bed-type 'Textured PEI Plate'
+   printlab confirmation "$PID" "$JID"
+   ```
+
+3. Use the returned job ID. Collect only missing facts in chat. Preserve each
+   actual quote, source and original time. For a single message confirming both
+   this print and the clear plate, the agent runs the following. If the facts
+   came separately, record each fact separately and use the last event ID.
+
+   ```sh
+   printlab record-confirmation "$PID" "$JID" --facts-json '{"print_authorized":true,"plate_clear":true}' \
+     --quote "$USER_QUOTE" --source "$SOURCE" --confirmed-at "$ISO_TIME"
+   printlab approve "$PID" "$JID" --confirmation-event "$EVENT_ID"
+   printlab submit "$PID" "$JID" --execute
+   printlab reconcile "$PID" "$JID"
+   ```
+
+4. Plain `submit` performs preflight. With `--execute`, the same command
+   reserves the print, clicks once in Studio and checks device reports.
+   Never ask for another click. A click alone proves no device acceptance.
+   A missing response or unmatched name requires read-only reconciliation.
+   Never send again, change transports, or erase an uncertain receipt.
+
+The supported UI is LinuxServer Studio 2.9.2.62, dark Chinese UI, 100% scale,
+A2L 0.4 mm, Textured PEI Plate, a single Ext material, no AMS. A changed UI,
+ambiguous cached toolpath, hidden control or changed task stops automation.
+Revalidate the controls after upgrades. The helper uses the existing desktop
+via one-shot host Docker exec calls. It exposes no network endpoint and passes
+no Docker socket to either container. The authenticated slicing service stays
+separate from dispatch. Simulated click tests use an offline disposable
+container with Xvfb, no production workspace and a dummy button.
+
 ## Setup and normal interaction
 
 After selecting the **actual** printer, use `workspace device` with the current

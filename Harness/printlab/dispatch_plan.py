@@ -41,6 +41,11 @@ def plan(*, model=None, feeding='unknown', permission='unknown', keep_cloud=Fals
         result.update(next_step='confirm_missing_facts',
                       reasons=['读取已有记录，补齐机型和本次供料方式；不能把检测到 AMS 当作选用 AMS。'])
         return result
+    from . import linux_studio
+    if linux_studio.enabled() and result['model'] == 'A2L' and feeding == 'external':
+        result.update(preferred_route='official_studio', next_step='studio-bind', fallback=[],
+                      reasons=['A2L 外挂单卷由 SSH Agent 绑定官方 Studio 窗口，确认打印和清板后自动发送一次。Bambuddy 只读。'])
+        return result
     issues = queue_adapter_issues(model, feeding == 'ams')
     if issues or permission == 'declined' or keep_cloud:
         result.update(preferred_route='official_studio', next_step='prepare_studio_fallback')

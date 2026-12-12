@@ -296,6 +296,18 @@ def diagnose(pid=None, jid=None):
     """
     if (pid is None) != (jid is None):
         raise core.WorkflowError('请同时提供 --project 与 --job')
+    from . import linux_studio
+    if linux_studio.enabled():
+        blockers = []
+        if pid is not None:
+            jd = core.job_path(pid, jid)
+            if not linux_studio.is_dialog(core.read_json(jd/'job.json')):
+                blockers.append('请先用 studio-bind 绑定官方 Studio 发送窗口')
+            if any((jd/name).exists() for name in ('dispatch.json', 'studio-click.claim', 'HOLD-DO-NOT-PRINT.md')):
+                blockers.append('任务已发送、已占用或暂缓，请先核实')
+        return dict(transport='bambu_studio_ssh', static_compatible=not blockers,
+                    live_readiness_checked=False, executed=False, command_sent=False,
+                    blockers=blockers, message='；'.join(blockers) or 'SSH Agent 使用 studio-bind 和 submit，Bambuddy 只读')
     blockers = []
     version = None
     if sys.platform != 'darwin':
@@ -337,11 +349,19 @@ def send_approved(pid, jid, *, execute=False):
         return diagnosis
     if diagnosis['blockers']:
         raise BeforeSendError(diagnosis['message'])
+    if diagnosis['transport'] == 'bambu_studio_ssh':
+        from . import official
+        return official.submit(pid, jid, execute=True)
     return dispatch(pid, jid)
 
 
 def capability(pid=None, jid=None):
     """Read-only live capability, optionally constrained to an exact job."""
+    from . import linux_studio
+    if linux_studio.enabled():
+        message = 'A2L 外挂单卷请在 SSH 对话中由 Agent 使用 studio-bind，确认打印和清板后自动发送。'
+        return dict(available=False, setup_supported=False, message=message, blockers=[message],
+                    transport='bambu_studio_ssh', agent_command='studio-bind')
     if sys.platform != 'darwin':
         message = 'Windows 使用官方 Bambu Studio 交接流程。核对具体任务并记录批准后，在 Studio 中确认发送，步骤见 docs/WINDOWS.md。'
         return {'available': False, 'setup_supported': False, 'message': message,

@@ -192,6 +192,11 @@ def parser():
     a.add_argument("--confirmation", default="")
     a.add_argument("--confirmation-event", help="Recorded exact-task authorization and plate-clear evidence")
     a.add_argument("--plate-clear", action="store_true")
+    dialog = sub.add_parser("studio-bind", help="Bind the reviewed Linux Studio external-spool dialog, never send")
+    dialog.add_argument("project")
+    dialog.add_argument("--file", required=True, help="Saved 3MF in Print/REVISION")
+    dialog.add_argument("--bed-type", required=True)
+    dialog.add_argument("--check-only", action="store_true", help="No project or approval changes")
     d = sub.add_parser("submit")
     d.add_argument("project")
     d.add_argument("job")
@@ -421,6 +426,9 @@ def main(argv=None):
             job = core.read_json(jd / "job.json")
             core.job_fingerprint(core.project_path(a.project), jd, job)
             result = native.run_client(jd, job, "inspect")
+        elif a.command == "studio-bind":
+            from . import linux_studio
+            result = linux_studio.bind(a.project, a.file, a.bed_type, a.check_only)
         elif a.command == "submit":
             result = bambuddy.submit(a.project, a.job, a.execute)
         elif a.command == 'studio-copy':

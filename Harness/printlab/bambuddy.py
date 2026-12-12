@@ -201,7 +201,10 @@ def validate_ready(status, mapping, *, cleared_finished=False, cancelled_reprint
     if type(mapping.get("use_ams")) is not bool:
         raise core.WorkflowError("Explicit feeding mode is required")
     if external and mapping.get("transport") != "bambuddy_queue":
-        raise core.WorkflowError("External single-spool adapter requires the Bambuddy queue route")
+        from . import linux_studio, machine_profiles
+        if not (linux_studio.enabled() and machine_profiles.model_id(printer_model) == 'A2L'
+                and mapping.get('transport') == 'bambu_studio' and mapping.get('studio_dialog')):
+            raise core.WorkflowError("External single-spool adapter requires the Bambuddy queue route or a bound Linux Studio dialog")
     ams = mapping.get("ams_mapping")
     extruders = mapping.get("extruder_mapping")
     if not isinstance(ams, list) or not ams or not all(type(x) is int and x >= 0 for x in ams):
@@ -386,7 +389,17 @@ def preflight(p, jd, job, approval, client, *, native=False, official=False):
     if not approval or approval.get("revoked") or not approval.get("plate_clear") or approval.get("fingerprint") != core.job_fingerprint(p, jd, job):
         raise core.WorkflowError("Valid approval for these exact files and mappings is required")
     from . import slicer_guard
-    slicer_guard.assert_safe_archive(core.safe_path(jd, job['artifact']), job.get('plate', 1))
+    from . import linux_studio
+    dialog = linux_studio.is_dialog(job)
+    if linux_studio.enabled() and feeding.is_external(job['mapping']) and not dialog:
+        from . import machine_profiles
+        if machine_profiles.model_id(job.get('sliced_printer_model')) == 'A2L':
+            raise core.WorkflowError('请先通过 printlab studio-bind 绑定官方 Studio 最终发送窗口')
+    if dialog and not official:
+        raise core.WorkflowError('Studio dialog cannot be submitted through another transport')
+    slicer_guard.assert_safe_job(jd, job)
+    if dialog:
+        status = linux_studio.fresh_status(client, job)
     try:
         approved_at = dt.datetime.fromisoformat(approval["approved_at"])
         approved_age = (dt.datetime.now(dt.timezone.utc) - approved_at).total_seconds()
@@ -400,7 +413,8 @@ def preflight(p, jd, job, approval, client, *, native=False, official=False):
             age = (dt.datetime.now(dt.timezone.utc) - stamp).total_seconds()
             if not 0 <= age <= 1800:
                 raise core.WorkflowError("Original confirmation expired; recording a new approval does not refresh it")
-    status = client.get(f"printers/{job['printer_id']}/status")
+    if not dialog:
+        status = client.get(f"printers/{job['printer_id']}/status")
     verify_machine_identity(client, job)
     device_card = core.read_json(core.ROOT / "Library/Devices/X2D/device.json", {})
     model = device_card.get("model") or device_card.get("user_confirmed", {}).get("model") or job.get("sliced_printer_model", "")
@@ -414,7 +428,10 @@ def preflight(p, jd, job, approval, client, *, native=False, official=False):
     cancelled_reprint = cancelled_transition.clearance(p, jd, job, approval) if native else None
     validate_ready(status, job["mapping"], cleared_finished=native or official, cancelled_reprint=cancelled_reprint,
                    printer_model=job.get('sliced_printer_model'))
-    validate_slice_route(jd, job, status)
+    if dialog:
+        linux_studio.validate_device(client, job, status)
+    else:
+        validate_slice_route(jd, job, status)
     if native or official:
         validate_native_filaments(status, job['mapping'])
     queue = client.get("queue/")

@@ -101,19 +101,30 @@ def submit(pid,jid,execute=False,client_factory=None,inspector=None):
             if not inspected or not inspected.get('ok'):
                 raise core.WorkflowError('Official package failed the independent G-code audit')
             core.write_json(jd/'official-inspection.json', {'at':core.now(),**inspected})
+            from . import linux_studio
+            dialog = linux_studio.is_dialog(job)
+            if dialog:
+                linux_studio.verify_before_reserve(pid, jid, job, approval, inspected)
+                if not execute:
+                    return dict(ready=True, executed=False, reserved=False, transport='bambu_studio', job_id=jid)
             if execute:
-                bambuddy.preflight(p,jd,job,approval,client,official=True)
+                status = bambuddy.preflight(p,jd,job,approval,client,official=True)
                 receipt={'job_id':jid,'transport':'bambu_studio','state':'awaiting_ui_send',
                          'created_at':core.now(),'fingerprint':approval['fingerprint'],
                          'artifact_sha256':job['artifact_sha256'],'expected_task_name':jid+'.gcode',
                          'send_deadline':(dt.datetime.now(dt.timezone.utc)+dt.timedelta(seconds=60)).isoformat(),
                          'command_sent':False}
+                if dialog:
+                    receipt.update(expected_task_name=job['mapping']['studio_dialog']['title'],
+                                   baseline_update=status['last_print_update'])
                 core.write_json(jd/'dispatch.json',receipt)
                 job.update(state='dispatching',updated_at=core.now())
                 core.write_json(jd/'job.json',job)
                 project=core.read_json(p/'project.json')
                 project.update(current_job_id=jid,status='dispatching',updated_at=core.now())
                 core.write_json(p/'project.json',project)
+                if dialog:
+                    return linux_studio.send(jd, job, receipt, client)
             return {'ready':True,'executed':False,'reserved':execute,'transport':'bambu_studio',
                     'file':str(jd/job['artifact']),'job_id':jid,
                     'next':'Verify the exact filename, target printer, materials and options in official UI; click Send once within 60 seconds, then reconcile. No reslicing or repeat send.'}
@@ -183,7 +194,11 @@ def reconcile(pid,jid,client=None):
         fresh=live.get('connected') is True and age is not None and age<=30
         matching=Path(str(live.get('current_print') or '')).name in {jid,jid+'.gcode',jid+'.gcode.3mf'}
         binding = None
-        if fresh and not matching:
+        from . import linux_studio
+        if linux_studio.is_dialog(job):
+            binding = linux_studio.match_observation(jd, job, receipt, live) if fresh else None
+            matching = binding is not None
+        elif fresh and not matching:
             binding = profile_title_archive_match(jd, job, receipt, live, client)
             matching = binding is not None
         if fresh and matching:

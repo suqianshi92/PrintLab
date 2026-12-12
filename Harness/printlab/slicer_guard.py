@@ -253,6 +253,13 @@ def inspect_archive(path, plate=1):
         return audit(gcode, settings, active)
 
 
+def assert_safe_job(jd, job):
+    from . import core, linux_studio
+    if linux_studio.is_dialog(job):
+        return linux_studio.audit(jd, job)
+    return assert_safe_archive(core.safe_path(jd, job['artifact']), job.get('plate', 1))
+
+
 def assert_safe_archive(path, plate=1):
     from .core import WorkflowError
     try:

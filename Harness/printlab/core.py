@@ -745,7 +745,11 @@ def job_fingerprint(p, jd, job):
     from . import feeding
     if feeding.is_external(job.get('mapping', {})):
         feeding.bound_record(job['mapping'], job.get('printer_id'), job.get('sliced_printer_model'))
-    validate_3mf(jd / job["artifact"], job.get("plate", 1))
+    from . import linux_studio
+    if linux_studio.is_dialog(job):
+        linux_studio.validate_artifact(jd, job)
+    else:
+        validate_3mf(jd / job["artifact"], job.get("plate", 1))
     current_source = revision_files(p, job["revision"])
     if current_source != job["source_hashes"]:
         raise WorkflowError("Source or model changed; re-slice and request new approval")
@@ -796,7 +800,10 @@ def approve(pid, jid, confirmation="", plate_clear=False, confirmation_event_id=
         if job["state"] not in {"awaiting_approval", "approved"} or (jd / "dispatch.json").exists():
             raise WorkflowError("Only a fresh sliced job can be approved")
         from . import slicer_guard
-        slicer_guard.assert_safe_archive(safe_path(jd, job['artifact']), job.get('plate', 1))
+        from . import linux_studio
+        if linux_studio.is_dialog(job) and not confirmation_facts:
+            raise WorkflowError('Linux Studio requires a recorded exact-task confirmation event')
+        slicer_guard.assert_safe_job(jd, job)
         receipt = {"job_id": jid, "approved_at": now(), "confirmation": confirmation,
                    "plate_clear": True, "fingerprint": job_fingerprint(p, jd, job)}
         if confirmation_facts:

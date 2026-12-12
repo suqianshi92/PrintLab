@@ -163,3 +163,9 @@ See [External spool workflow](EXTERNAL_SPOOL.md) for load confirmations, default
 feeding, the pinned read-only Bambuddy status extension and attributed A2L file
 inspector. The external route retains all task approvals and does not enable
 printer control credentials during deployment.
+
+The host wrapper forwards `studio-bind`, `submit` and `studio-bridge send` to
+`python3 /home/wt/code/PrintLab/deploy/linux/studio_host.py "$@"`. All other
+commands use the regular CLI inside the PrintLab container. The host and both
+containers share the same absolute workspace and cache paths and UID. Keep
+the host helper and installed PrintLab package at the same revision.
