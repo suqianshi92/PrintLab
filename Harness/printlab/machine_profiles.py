@@ -18,6 +18,31 @@ def model_id(value):
     return {'X1C': 'X1 CARBON', 'A1MINI': 'A1 MINI'}.get(name, name)
 
 
+# Studio's translated picker name differs from its 3MF/G-code enum.
+STUDIO_BEDS = ('Textured PEI Plate', 'Supertack Plate')
+
+
+def bed_type(value):
+    if not isinstance(value, str):
+        return value
+    name = value.strip()
+    if name.casefold() in {'supertack plate', 'cool plate supertack', 'bambu cool plate supertack',
+                           '增稳低温打印板', '低温增稳板', '增稳低温板'}:
+        return 'Supertack Plate'
+    if name in {'纹理PEI打印板', '纹理 PEI 板'}:
+        return 'Textured PEI Plate'
+    return name
+
+
+def installed_a2l_bed(card=None):
+    if card is None:
+        card = core.read_json(core.ROOT / workspace.DOCUMENTS['device'], {})
+    confirmed = card.get('user_confirmed', {})
+    if model_id(confirmed.get('model') or card.get('model')) == 'A2L':
+        return bed_type(confirmed.get('build_plate_description'))
+    return None
+
+
 def _resolver():
     spec = importlib.util.spec_from_file_location('printlab_profile_resolver',
         Path(__file__).parents[1] / 'resolve_bambu_profiles.py')

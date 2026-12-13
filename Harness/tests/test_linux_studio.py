@@ -13,7 +13,7 @@ from test_prepared import setup
 
 
 @pytest.fixture
-def dialog(external, monkeypatch, tmp_path):
+def dialog(external, monkeypatch, tmp_path, request):
     client, base, directory, _ = external
     p = directory.parents[1]
     session = tmp_path/'session'
@@ -29,15 +29,21 @@ def dialog(external, monkeypatch, tmp_path):
     core.write_json(p/'Exports/v001/build.json', manifest)
     source = p/'Print/v001/P001-v001-fixture.3mf'
     source.parent.mkdir()
-    settings = dict(printer_model='Bambu Lab A2L', curr_bed_type='Textured PEI Plate', filament_type=['PETG'],
+    from printlab import workspace
+    bed = getattr(request, 'param', 'Textured PEI Plate')
+    workspace.update_device({'user_confirmed': {'build_plate_description':bed}}, 'fixture',
+                            workspace.document('device')['sha256'])
+    settings = dict(printer_model='Bambu Lab A2L', curr_bed_type=bed, filament_type=['PETG'],
                     filament_ids=['GFG00'], filament_colour=['#97D700'], physical_extruder_map=['0'],
                     filament_map=['1'], nozzle_diameter=['0.4'], **dict.fromkeys(slicer_guard.FIELDS, 'synthetic'))
+    if bed == 'Supertack Plate':
+        settings.update(supertack_plate_temp_initial_layer=['65'], supertack_plate_temp=['65'])
     with zipfile.ZipFile(source, 'w') as archive:
         archive.writestr('Metadata/project_settings.config', json.dumps(settings))
     gcode = session/'studio.gcode'
     gcode.write_text('; synthetic, never execute\n; total estimated time: 1m 3s\n; total filament weight [g] : 2.45\n'
                      + ''.join(f'; {k} = {v[0] if isinstance(v, list) else v}\n' for k,v in settings.items()))
-    proof = dict(title=source.stem, source=str(source), source_sha256=core.digest(source),
+    proof = dict(bed_type=bed, title=source.stem, source=str(source), source_sha256=core.digest(source),
                  gcode_sha256=core.digest(gcode), duration='1m3s', weight='2.45 g', window='dummy',
                  device_sha256=hashlib.sha256(b'dummy').hexdigest())
     clicks = []
@@ -56,7 +62,7 @@ def dialog(external, monkeypatch, tmp_path):
         return dict(ok=True, executed=False, inspection=dict(usedFilamentPositions=[0], filamentNozzleIndices=[0]))
     monkeypatch.setattr(studio.inspection, 'inspect', report)
     monkeypatch.setattr(native, 'run_client', report)
-    args = ('P001', str(source), 'Textured PEI Plate')
+    args = ('P001', str(source), None if bed == 'Supertack Plate' else bed)
     dry = studio.bind(*args, check_only=True)
     assert not dry['registered'] and not (p/'Print'/dry['job_id']).exists()
     jid = studio.bind(*args)['job_id']
@@ -70,6 +76,7 @@ def approve(jid):
     core.approve('P001', jid, confirmation_event_id=event['id'])
 
 
+@pytest.mark.parametrize('dialog', ['Textured PEI Plate', 'Supertack Plate'], indirect=True)
 def test_click_once_read_back_no_write_key(dialog):
     client, live, jd, proof, clicks = dialog
     assert feeding.default_mapping()['transport'] == 'bambu_studio'
@@ -143,3 +150,44 @@ def test_unknown_never_retries_and_stale_finish_never_matches(dialog, monkeypatc
     live.update(state='RUNNING', last_print_update=time.time())
     assert bambuddy.reconcile('P001', jd.name, client=client)['matching_task']
     assert clicks == ['click'] and not client.posts
+
+
+@pytest.mark.parametrize('dialog', ['Textured PEI Plate', 'Supertack Plate'], indirect=True)
+def test_plate_change_after_approval_blocks_send(dialog):
+    from printlab import workspace
+    client, live, jd, proof, clicks = dialog
+    approve(jd.name)
+    other = 'Textured PEI Plate' if proof['bed_type'] == 'Supertack Plate' else 'Supertack Plate'
+    workspace.update_device({'user_confirmed': {'build_plate_description':other}}, 'fixture',
+                            workspace.document('device')['sha256'])
+    with pytest.raises(core.WorkflowError):
+        bambuddy.submit('P001', jd.name, True)
+    assert not clicks and not client.posts and not (jd/'dispatch.json').exists()
+
+
+@pytest.mark.parametrize('dialog', ['Supertack Plate'], indirect=True)
+@pytest.mark.parametrize('case', ['dialog','gcode','temperature','missing'])
+def test_supertack_mismatch(dialog, case):
+    client, live, jd, proof, clicks = dialog
+    job = core.read_json(jd/'job.json')
+    observed = job['mapping']['studio_dialog']
+    if case == 'dialog':
+        observed['bed_type'] = 'Textured PEI Plate'
+    elif case == 'missing':
+        observed.pop('bed_type')
+    else:
+        file = jd/'studio.gcode'
+        field = 'curr_bed_type = Supertack Plate' if case == 'gcode' else 'supertack_plate_temp = 65'
+        file.write_text(file.read_text().replace(field, field.split('=')[0]+'= 0'))
+        job['artifact_sha256'] = observed['gcode_sha256'] = core.digest(file)
+    with pytest.raises(core.WorkflowError):
+        studio.read_slice(jd, job)
+    assert not clicks and not client.posts
+
+
+@pytest.mark.parametrize('name', ['Cool Plate SuperTack', 'Supertack Plate', '增稳低温打印板'])
+def test_supertack_cli(name):
+    from printlab import cli
+    opts = ['P001','--machine','m','--process','p','--filament','f','--bed-type',name]
+    for args in (['slice',*opts], ['export-project',*opts], ['studio-bind','P001','--file','test.3mf','--bed-type',name]):
+        assert cli.parser().parse_args(args).bed_type == 'Supertack Plate'

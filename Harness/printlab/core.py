@@ -546,6 +546,10 @@ def print_configuration_issues(job):
         issues.append("未明确确认实际打印板；切片中的板型仅为试算配置")
     elif job.get("curr_bed_type") != job["requested_bed_type"]:
         issues.append("切片板型与明确指定的打印板不一致")
+    elif machine_profiles.model_id(job.get('sliced_printer_model')) == 'A2L':
+        installed = machine_profiles.installed_a2l_bed(card)
+        if installed and installed != job['requested_bed_type']:
+            issues.append(f"切片与 A2L 当前登记的打印板 {installed} 不一致，请换板后更新登记或重新切片")
     return issues
 
 
@@ -625,7 +629,15 @@ def slice_project(pid, machine, process, filaments, revision=None, plate=1, mapp
         d = read_json(f)
         if not isinstance(d, dict) or d.get("inherits") or d.get("include"):
             raise WorkflowError("Use complete exported profiles; unresolved inheritance/include is not accepted")
+    from . import machine_profiles
     machine_data = read_json(profiles[0])
+    bed_type = machine_profiles.bed_type(bed_type)
+    # Trial slices may use the installed plate without becoming print approvals.
+    process_bed = bed_type
+    if bed_type is None and machine_profiles.model_id(machine_data.get('printer_model')) == 'A2L':
+        installed = machine_profiles.installed_a2l_bed()
+        if installed in machine_profiles.STUDIO_BEDS:
+            process_bed = installed
     if not machine_data.get('printer_model'):
         raise WorkflowError('Machine profile must identify its target printer model')
     for field in ("machine_start_gcode", "machine_end_gcode", "printable_area"):
@@ -647,9 +659,9 @@ def slice_project(pid, machine, process, filaments, revision=None, plate=1, mapp
         for i, f in enumerate(profiles):
             target = jd / "Profiles" / f"{i:02}-{f.name}"
             shutil.copy2(f, target)
-            if i == 1 and bed_type:
+            if i == 1 and process_bed:
                 profile = read_json(target)
-                profile["curr_bed_type"] = bed_type
+                profile["curr_bed_type"] = process_bed
                 write_json(target, profile)
             copied.append(target)
             if f in provenance:

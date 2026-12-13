@@ -13,7 +13,7 @@ import zipfile
 
 import httpx
 
-from . import bambuddy, confirmation, core, feeding, ingest, inspection, slicer_guard
+from . import bambuddy, confirmation, core, feeding, ingest, inspection, machine_profiles, slicer_guard
 
 
 def enabled():
@@ -38,9 +38,20 @@ def is_dialog(job):
     return 'studio_dialog' in job.get('mapping', {})
 
 
+def selected_bed(requested):
+    installed = machine_profiles.installed_a2l_bed()
+    bed = installed if requested is None else machine_profiles.bed_type(requested)
+    require(bed in machine_profiles.STUDIO_BEDS, '请明确 A2L 当前使用的纹理 PEI 或增稳低温打印板')
+    require(not installed or installed == bed, f'当前登记板型为 {installed}，请核对切片和实际安装的打印板')
+    return bed
+
+
 def validate_artifact(jd, job):
     m = job['mapping']
     proof = m['studio_dialog']
+    bed = selected_bed(job.get('requested_bed_type'))
+    require(proof.get('bed_type') == job.get('curr_bed_type') == job.get('requested_bed_type') == bed,
+            'Studio 窗口板型与登记任务不一致，请重新绑定当前切片')
     require(m.get('transport') == 'bambu_studio' and feeding.is_external(m)
             and job['sliced_printer_model'] == 'Bambu Lab A2L' and job['plate'] == 1
             and job['artifact'] == 'studio.gcode' and job['artifact_sha256'] == proof['gcode_sha256']
@@ -60,9 +71,14 @@ def read_slice(jd, job):
     text = (jd/'studio.gcode').read_text()
     header = text.split('; CONFIG_BLOCK_END', 1)[0]
     fields = dict(re.findall(r'^; (\w+) = (.*)$', header, re.M))
-    required = dict(printer_model='Bambu Lab A2L', curr_bed_type='Textured PEI Plate',
+    required = dict(printer_model='Bambu Lab A2L', curr_bed_type=job['requested_bed_type'],
                     physical_extruder_map=['0'], filament_map=['1'], nozzle_diameter=['0.4'],
                     filament_type=[spool['material']], filament_ids=[spool['profile_id']])
+    if job['requested_bed_type'] == 'Supertack Plate':
+        for key in ('supertack_plate_temp_initial_layer', 'supertack_plate_temp'):
+            value = fields.get(key, '')
+            require(value.isdecimal() and int(value) > 0 and settings.get(key) == [value],
+                    '增稳低温板温度缺失或与工程不符 '+key)
     for key, value in required.items():
         require(settings.get(key) == value and fields.get(key) == (value[0] if isinstance(value, list) else value),
                 '工程、外挂料与实际切片不符 '+key)
@@ -134,11 +150,13 @@ def bind(pid, filename, bed_type, check_only=False):
         core.validate_build_lineage(p, rev, manifest)
         ingest.require_preview(p, rev)
         source = core.safe_path(p, str(Path(filename).relative_to(p)) if Path(filename).is_absolute() else filename)
-        require(source.parent == p/'Print'/rev and source.stem.startswith(f'{pid}-{rev}-')
-                and bed_type == 'Textured PEI Plate', '需要当前 Print/版本/项目号-版本-名称.3mf 和已确认的纹理 PEI 板')
+        require(source.parent == p/'Print'/rev and source.stem.startswith(f'{pid}-{rev}-'),
+                '需要当前 Print/版本/项目号-版本-名称.3mf')
+        bed_type = selected_bed(bed_type)
         mapping = feeding.default_mapping()
         require(mapping and enabled(), '请检查 A2L 外挂单卷登记及 Linux Studio 设置')
         proof = bridge('snapshot')['dialog']
+        require(proof.get('bed_type') == bed_type, f'Studio 最终窗口未选中 {bed_type}，请核对板型并重新切片')
         require(proof['source'] == str(source) and proof['source_sha256'] == core.digest(source)
                 and proof['title'] == source.stem, 'Studio 当前窗口与指定工程不一致')
         mapping.update(transport='bambu_studio', studio_dialog=proof)
@@ -192,7 +210,7 @@ def bind(pid, filename, bed_type, check_only=False):
                         (Path(tmp)/jid).rename(jd)
                     project.update(current_job_id=jid, status='awaiting_approval', updated_at=core.now())
                     core.write_json(p/'project.json', project)
-        return dict(job_id=jid, task=proof['title'], estimates=job['estimates'], check_only=check_only,
+        return dict(job_id=jid, task=proof['title'], bed_type=bed_type, estimates=job['estimates'], check_only=check_only,
                     transport='bambu_studio', registered=not check_only, executed=False, sha256=job['artifact_sha256'])
 
 

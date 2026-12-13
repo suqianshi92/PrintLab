@@ -134,6 +134,8 @@ def update_device(changes, source, expected_sha256):
             if key in changes:
                 card[key] = changes[key]
         card['user_confirmed'] = {**card.get('user_confirmed', {}), **confirmed}
+        if confirmed.get('build_plate_description') and isinstance(card.get('unverified'), list):
+            card['unverified'] = [item for item in card['unverified'] if item != '打印板型号待确认']
         if new_model:
             card['model'] = new_model
             card['user_confirmed']['model'] = new_model

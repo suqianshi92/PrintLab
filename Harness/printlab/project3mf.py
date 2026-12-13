@@ -93,6 +93,11 @@ def export(pid, revision, machine, process, filaments, bed_type):
     target_model = core.read_json(profiles[0]).get('printer_model')
     if not isinstance(target_model, str) or not target_model.strip():
         raise core.WorkflowError('Machine profile must identify its target printer model')
+    if bed_type is None and machine_profiles.model_id(target_model) == 'A2L':
+        bed_type = machine_profiles.installed_a2l_bed()
+    bed_type = machine_profiles.bed_type(bed_type)
+    if bed_type not in machine_profiles.STUDIO_BEDS:
+        raise core.WorkflowError('指定支持的打印板型号，或先登记 A2L 当前打印板')
     slicer = Path(core.config().get('slicer_path', platforms.tool_defaults()['slicer_path']))
     if not slicer.is_file():
         raise core.WorkflowError('Bambu Studio executable not available')

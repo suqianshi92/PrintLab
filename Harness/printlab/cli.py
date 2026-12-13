@@ -6,7 +6,7 @@ import sys
 import httpx
 from pathlib import Path
 
-from . import bambuddy, core, shop
+from . import bambuddy, core, machine_profiles, shop
 
 
 def parser():
@@ -159,7 +159,8 @@ def parser():
     ep.add_argument("--machine", required=True)
     ep.add_argument("--process", required=True)
     ep.add_argument("--filament", action="append", required=True)
-    ep.add_argument("--bed-type", required=True, choices=["Textured PEI Plate"])
+    ep.add_argument("--bed-type", type=machine_profiles.bed_type, choices=machine_profiles.STUDIO_BEDS,
+                    help="Defaults to the confirmed A2L plate")
     ip = sub.add_parser("inspect-project", help="Verify a full editable 3MF; reject geometry-only and sliced packages")
     ip.add_argument("path")
     v = sub.add_parser("preview")
@@ -173,7 +174,7 @@ def parser():
     s.add_argument("--filament", required=True, action="append")
     s.add_argument("--revision")
     s.add_argument("--mapping-json", default="{}")
-    s.add_argument("--bed-type", help="Exact physically verified Bambu Studio plate type; omitted slices are trial-only")
+    s.add_argument("--bed-type", type=machine_profiles.bed_type, help="Exact physically verified Bambu Studio plate type; omitted slices are trial-only")
     s.add_argument("--input-3mf", help="Manifest-bound current Exports/revision geometry-only 3MF with explicit object filament assignment")
     s.add_argument("--preserve-layout", action="store_true", help="Keep the reviewed controlled 3MF placement; verify every build object remains on this plate")
     i = sub.add_parser("inspect-slice")
@@ -195,7 +196,8 @@ def parser():
     dialog = sub.add_parser("studio-bind", help="Bind the reviewed Linux Studio external-spool dialog, never send")
     dialog.add_argument("project")
     dialog.add_argument("--file", required=True, help="Saved 3MF in Print/REVISION")
-    dialog.add_argument("--bed-type", required=True)
+    dialog.add_argument("--bed-type", type=machine_profiles.bed_type, choices=machine_profiles.STUDIO_BEDS,
+                        help="Defaults to the confirmed A2L plate")
     dialog.add_argument("--check-only", action="store_true", help="No project or approval changes")
     d = sub.add_parser("submit")
     d.add_argument("project")

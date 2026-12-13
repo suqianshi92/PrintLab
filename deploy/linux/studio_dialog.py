@@ -43,6 +43,19 @@ def active():
     return command('xdotool', 'getactivewindow')
 
 
+def dialog_bed(labels):
+    # wx truncates the translated plate label according to font metrics.
+    names = {'纹理PEI打印板': 'Textured PEI Plate', '增稳低温打印板': 'Supertack Plate'}
+    matches = []
+    for label in labels:
+        compact = ''.join(label.split()).replace('…', '...')
+        for name, bed in names.items():
+            if compact == name or (compact.endswith('...') and len(compact[:-3]) >= 2
+                                   and name.startswith(compact[:-3])):
+                matches.append(bed)
+    return single(matches, '纹理 PEI 或增稳低温打印板')
+
+
 def panel(pid, title):
     env = Path('/proc', pid, 'environ').read_bytes().split(b'\0')
     for bus in env:
@@ -77,7 +90,7 @@ def panel(pid, title):
             walk(child)
 
     walk(frame)
-    require({title, '纹理PEI...', '外挂料多色打印', '打印机', '耗材丝'} <= set(labels), '任务、板型或供料面板不符')
+    require({title, '外挂料多色打印', '打印机', '耗材丝'} <= set(labels), '任务、板型或供料面板不符')
     weight = single((v for v in labels if re.fullmatch(r'[0-9.]+ g', v)), '用量')
     duration = single((v for v in labels if re.fullmatch(r'(?:\d+[dhms])+', v)), '时间')
     screen = Gdk.get_default_root_window()
@@ -97,7 +110,7 @@ def panel(pid, title):
     pixels((67, 52), 'Ext', EXT, (5, 24, 57, 23))
     pixels((18, 18), '单卷', OFF)
     pixels((80, 32), '发送', SEND)
-    proof = dict(duration=duration, weight=weight, slot=pixels((67, 52), '耗材'),
+    proof = dict(bed_type=dialog_bed(labels), duration=duration, weight=weight, slot=pixels((67, 52), '耗材'),
                  options=pixels((670, 85), '选项'), preview=pixels((198, 198), '预览'))
     return proof, boxes[(80, 32)][0]
 

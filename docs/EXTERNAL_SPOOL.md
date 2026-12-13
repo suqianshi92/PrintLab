@@ -21,7 +21,7 @@ show the project and job. Only the SSH agent runs the final action.
    A normal headless slice cannot authorize an unrelated GUI slice.
 
    ```sh
-   printlab studio-bind "$PID" --file "Print/$REV/$PID-$REV-$NAME.3mf" --bed-type 'Textured PEI Plate'
+   printlab studio-bind "$PID" --file "Print/$REV/$PID-$REV-$NAME.3mf"
    printlab confirmation "$PID" "$JID"
    ```
 
@@ -45,7 +45,16 @@ show the project and job. Only the SSH agent runs the final action.
    Never send again, change transports, or erase an uncertain receipt.
 
 The supported UI is LinuxServer Studio 2.9.2.62, dark Chinese UI, 100% scale,
-A2L 0.4 mm, Textured PEI Plate, a single Ext material, no AMS. A changed UI,
+A2L 0.4 mm, Textured PEI Plate or Supertack Plate, a single Ext material, no AMS.
+Use `workspace device` to update `user_confirmed.build_plate_description` when
+changing the physical plate. The editable project export and dialog binding
+default to this field. For `slice`, specify `--bed-type 'Supertack Plate'` for
+the Chinese 增稳低温打印板 (Cool Plate SuperTack), or `--bed-type 'Textured PEI Plate'`
+for textured PEI. Omission keeps a slice trial-only. The saved project, UI, job
+and actual G-code must agree. Changing plates requires a compatible re-slice
+and its own approval. Use the filament preset's SuperTack temperatures.
+
+A changed UI,
 ambiguous cached toolpath, hidden control or changed task stops automation.
 Revalidate the controls after upgrades. The helper uses the existing desktop
 via one-shot host Docker exec calls. It exposes no network endpoint and passes

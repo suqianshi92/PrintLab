@@ -124,6 +124,7 @@ def main():
                         help='New directory beneath workspace Project or shared cache/tmp')
     parser.add_argument('--model', type=Path, help='Optional existing STL; copied into the evidence directory')
     parser.add_argument('--filament-profile', default='Bambu PLA Basic @BBL A2L 0.4 nozzle')
+    parser.add_argument('--bed-type', help='Studio plate type, defaults to the configured A2L plate')
     parser.add_argument('--inspect', action='store_true', help='Require startup and independent A2L inspection')
     parser.add_argument('--prepare-only', action='store_true', help='Resolve profiles and geometry without invoking the slicer')
     args = parser.parse_args()
@@ -160,7 +161,10 @@ def main():
     if machine_profiles.model_id(machine['settings']['printer_model']) != 'A2L':
         raise ValueError('Resolved machine is not A2L')
     process = core.read_json(candidates['process'])
-    overrides = {'curr_bed_type': 'Textured PEI Plate', 'enable_support': '1',
+    bed = machine_profiles.bed_type(args.bed_type or machine_profiles.installed_a2l_bed() or 'Textured PEI Plate')
+    if bed not in machine_profiles.STUDIO_BEDS:
+        parser.error('Unsupported A2L acceptance plate')
+    overrides = {'curr_bed_type': bed, 'enable_support': '1',
                  'support_type': 'normal(auto)', 'support_on_build_plate_only': '1',
                  'sparse_infill_density': '20%', 'sparse_infill_pattern': 'gyroid', 'wall_loops': '3'}
     process.update(overrides)
