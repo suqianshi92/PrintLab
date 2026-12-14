@@ -6,13 +6,13 @@ fresh user action and repeat readiness immediately before actual dispatch.
 """
 from __future__ import annotations
 
-import math
 import re
 import zipfile
 import xml.etree.ElementTree as ET
 from urllib.parse import quote
 
-from . import core, bambuddy, design, native, slicer_guard, materials
+from . import core, bambuddy, design, native, slicer_guard, materials, machine_profiles, manual_feed
+from .machine_profiles import measurement as _number
 
 REGISTRY = 'Library/Prepared/list.json'
 PREPARED_STATES = {'awaiting_approval', 'approved'}
@@ -23,16 +23,6 @@ def _registry():
     if not isinstance(value, dict) or value.get('schema_version') != 1 or not isinstance(value.get('items'), list):
         raise core.WorkflowError('待打印清单格式损坏，请先修复清单')
     return value
-
-
-def _number(value):
-    try:
-        if isinstance(value, bool):
-            return None
-        v = float(value)
-        return v if math.isfinite(v) else None
-    except (ValueError, TypeError):
-        return None
 
 
 def slot_label(slot):
@@ -94,7 +84,7 @@ def _bindings(job, rows):
         def mapped(key, fallback=None):
             values = mapping.get(key, [])
             return values[index] if isinstance(values, list) and index < len(values) else fallback
-        result.append({'filament_id': fid, 'slot': slots[index], 'slot_label': '外挂单卷' if mapping.get('use_ams') is False else slot_label(slots[index]),
+        result.append({'filament_id': fid, 'slot': slots[index], 'slot_label': f'手动 · {fid}' if manual_feed.manual(mapping) else '外挂单卷' if mapping.get('use_ams') is False else slot_label(slots[index]),
             'extruder': extruders[index], 'required_grams': row['used_g'],
             'material': mapped('filament_types', row.get('type')),
             'series': mapped('filament_series', mapping.get('material') or row.get('type')),
@@ -212,7 +202,7 @@ def catalogue():
 def _spool_matches(spool, tray, bound):
     if not spool or spool.get('archived_at'):
         return False
-    if (str(spool.get('rgba') or '').lstrip('#').upper() != str(tray.get('tray_color') or '').lstrip('#').upper()):
+    if not materials.same_color(spool.get('rgba'), tray.get('tray_color')):
         return False
     family = str(spool.get('material') or '').upper()
     live = str(tray.get('tray_type') or '').upper()
@@ -252,7 +242,8 @@ def quantity_checks(bindings, status, assignments, spools):
         item = grouped.setdefault(slot, {**bound, 'filament_ids': [], 'required_grams': 0.0})
         item['required_grams'] += bound['required_grams']
         item['filament_ids'].append(bound['filament_id'])
-        if any(item.get(k) != bound.get(k) for k in ('extruder', 'material', 'series', 'color', 'inventory_id', 'profile_id')):
+        if (any(item.get(k) != bound.get(k) for k in ('extruder', 'material', 'series', 'inventory_id', 'profile_id'))
+                or item.get('color') != bound.get('color') and not materials.same_color(item.get('color'), bound.get('color'))):
             item['binding_conflict'] = True
     seen_spools = {}
     result = []
@@ -360,32 +351,39 @@ def check(pid, jid, *, client=None, inspector=None):
                 def route():
                     # FINISH is conditionally usable only after later explicit plate confirmation.
                     bambuddy.verify_machine_identity(client, job)
-                    bambuddy.validate_ready(status, job['mapping'], cleared_finished=True,
+                    bambuddy.validate_ready(status, job['mapping'], cleared_finished=True, reviewing=True,
                                            printer_model=job.get('sliced_printer_model'))
                     bambuddy.validate_slice_route(jd, job, status)
                     bambuddy.validate_native_filaments(status, job['mapping'])
                     return True
                 probe('route', '颜色、材料与供料路线', route, '实际材料、颜色、槽位和喷嘴与切片一致', '材料、颜色或供料路线不符；换槽后须重新核对映射')
                 expected = (inspection or {}).get('inspection', {}).get('nozzleDiameters')
-                actual = [_number(n.get('nozzle_diameter')) for n in status.get('nozzles', [])]
+                nozzles = machine_profiles.active_nozzles(status, job.get('sliced_printer_model'))
+                actual = [_number(n.get('nozzle_diameter')) for n in nozzles]
                 nozzle_ok = (isinstance(expected, list) and len(expected) == len(actual) and bool(actual)
                              and all(_number(a) == _number(b) and _number(a) is not None for a, b in zip(expected, actual)))
                 expected_types = (inspection or {}).get('inspection', {}).get('nozzleTypes')
-                # Public inspector v1.1.33 returns diameters/flow but no metal
-                # type. Require an explicit fingerprint-bound job declaration
-                # in that case; never derive the expectation from live telemetry.
+                # Inspector v1.1.33 may omit metal type. Never derive an
+                # expected material from the current telemetry.
                 bound_types = job.get('mapping', {}).get('nozzle_types')
                 if expected_types is None:
                     expected_types = bound_types
                 type_binding_ok = (bound_types is None or bound_types == expected_types)
-                actual_types = [{'HS01': 'hardened_steel', 'SS01': 'stainless_steel'}.get(n.get('nozzle_type')) for n in status.get('nozzles', [])]
-                nozzle_ok = (nozzle_ok and type_binding_ok and isinstance(expected_types, list)
-                             and expected_types == actual_types and all(actual_types))
-                record('nozzles', '喷嘴规格', nozzle_ok, '实际喷嘴直径和类型与切片一致', '实际喷嘴规格未知或不符')
+                actual_types = [{'HS01': 'hardened_steel', 'SS01': 'stainless_steel'}.get(n.get('nozzle_type')) for n in nozzles]
+                if (machine_profiles.model_id(job.get('sliced_printer_model')) == 'A2L'
+                        and job['mapping'].get('use_ams') is False and expected_types is None):
+                    # A2L reports a tool identifier (e.g. HA00). Do not invent a metal
+                    # requirement when neither the inspection nor the mapping specifies one.
+                    nozzle_ok = nozzle_ok and len(nozzles) == 1
+                else:
+                    nozzle_ok = (nozzle_ok and type_binding_ok and isinstance(expected_types, list)
+                                 and expected_types == actual_types and all(actual_types))
+                record('nozzles', '喷嘴规格', nozzle_ok, '实际喷嘴符合切片要求', '实际喷嘴规格未知或不符')
                 def quantity():
                     from . import feeding
                     if feeding.is_external(job['mapping']):
-                        record = feeding.bound_record(job['mapping'], job.get('printer_id'), job.get('sliced_printer_model'))
+                        record = {} if manual_feed.manual(job['mapping']) else feeding.bound_record(
+                            job['mapping'], job.get('printer_id'), job.get('sliced_printer_model'))
                         return [{**b, 'sufficient': None, 'estimated_available_grams': None,
                                  'quantity_basis': 'unknown', 'inventory_id': record.get('inventory_id'),
                                  'message': '外挂余量未知；请确认料卷足以完成本次打印，不把库存估算当实测值',
@@ -396,15 +394,21 @@ def check(pid, jid, *, client=None, inspector=None):
                     return quantity_checks(bindings, status, assignments, spools)
                 quantities = probe('inventory', '当前料卷身份', quantity, '已读取实际料卷绑定', '无法读取当前料卷绑定和卷重') or []
                 if job['mapping'].get('use_ams') is False and quantities:
+                    if manual_feed.manual(job['mapping']):
+                        for note in manual_feed.advice(status, job['mapping'])['notes']:
+                            checks.append({'id': 'manual_feed', 'label':'起始耗材', 'status':'warning', 'message':note})
                     checks.append({'id': 'quantity', 'label': '外挂耗材余量', 'status': 'warning',
                                    'message': '实际余量未知；开始前请核对本盘预计用量与当前料卷'})
                 else:
                     record('quantity', '耗材余量', bool(quantities) and all(q['sufficient'] for q in quantities), '各料位预计余量足够，已留10%且至少10克余量', '部分耗材不足或余量未知，请查看材料明细')
-            else:
+            elif not bindings:
                 record('route', '颜色、材料与供料路线', False, '', '文件或实时数据未通过，无法核验供料')
                 record('quantity', '耗材余量', False, '', '实时数据不足，无法核验余量')
-            physical_plate = core.read_json(core.ROOT / 'Library/Devices/X2D/device.json', {}).get('user_confirmed', {}).get('build_plate_description')
-            record('plate_type', '打印板类型', physical_plate == job.get('requested_bed_type') == job.get('curr_bed_type'), '切片与已确认的打印板类型一致，仍需确认板面干净', '切片板型与当前设备卡不一致或未确认')
+            card = core.read_json(core.ROOT / 'Library/Devices/X2D/device.json', {})
+            physical_plate = machine_profiles.bed_type(card.get('user_confirmed', {}).get('build_plate_description'))
+            plate_ok = (physical_plate and physical_plate == machine_profiles.bed_type(job.get('requested_bed_type'))
+                        == machine_profiles.bed_type(job.get('curr_bed_type')))
+            record('plate_type', '打印板类型', plate_ok, '切片与已确认的打印板类型一致，仍需确认板面干净', '切片板型与当前设备卡不一致或未确认')
         def queue_check():
             rows = client.get('queue/')
             if not isinstance(rows, list) or any(r.get('status') in {'pending', 'printing'} for r in rows):

@@ -3,8 +3,7 @@
 One record per selected printer. Its hash binds a slice/approval to the physical
 load declaration; changing or unloading the spool invalidates older jobs.
 """
-import re
-from . import core, machine_profiles, workspace
+from . import core, machine_profiles, materials, workspace
 
 DOCUMENT = 'Library/Materials/loaded-external.json'
 
@@ -32,18 +31,16 @@ def confirm(data, source, expected_sha256):
         for key in ('material', 'name', 'color', 'profile_id'):
             record[key] = workspace.required_text(data.get(key), key, 200)
         record['material'] = record['material'].upper()
-        record['color'] = record['color'].lstrip('#').upper()
-        if not re.fullmatch('[0-9A-F]{8}', record['color']):
-            raise core.WorkflowError('Color must be an explicit eight-digit RGBA value')
-        if data.get('profile_id') is not None:
-            record['profile_id'] = workspace.required_text(data['profile_id'], 'profile_id', 200)
+        record['color'] = materials.rgba(record['color'])
+        if not record['color']:
+            raise core.WorkflowError('Color must be a six-digit RGB or eight-digit RGBA value')
         if data.get('inventory_id') is not None:
             if type(data['inventory_id']) is not int or data['inventory_id'] <= 0:
                 raise core.WorkflowError('inventory_id must be a positive existing spool ID')
             from .bambuddy import inventory
             ledger = inventory()
             spool = next((s for s in ledger['items'] if s.get('id') == data['inventory_id']), None)
-            if not spool or spool.get('archived_at') or str(spool.get('material', '')).upper() != record['material'] or str(spool.get('rgba', '')).lstrip('#').upper() != record['color']:
+            if not spool or spool.get('archived_at') or str(spool.get('material', '')).upper() != record['material'] or not materials.same_color(spool.get('rgba'), record['color']):
                 raise core.WorkflowError('Inventory spool is unavailable or differs from the confirmed material/color')
             record['inventory_id'] = data['inventory_id']
     # Same lock as dispatch: a load change cannot race an upload/start transaction.
@@ -110,7 +107,7 @@ def effective_status(status, mapping, model=None):
         raise core.WorkflowError('Device reports an empty external feed; reload or resolve the conflicting report')
     for key, expected in (('tray_type', record['material']), ('tray_color', record['color'])):
         value = tray.get(key)
-        if value and str(value).lstrip('#').upper() != expected:
+        if value and (materials.rgba(value) if key == 'tray_color' else str(value).strip().upper()) != expected:
             raise core.WorkflowError('Device external material/color conflicts with user-confirmed load')
     if record.get('profile_id') and tray.get('tray_info_idx') and record['profile_id'] != tray['tray_info_idx']:
         raise core.WorkflowError('Device external filament preset conflicts with user confirmation')

@@ -2,7 +2,9 @@
 
 ## Handoff and requirements
 
-Read local preferences, the device card and the target project's latest handoff. Run `printlab context` and read current materials. Each object uses a stable project ID. Record purpose, measured dimensions, available accessories, protected interfaces, appearance and acceptance criteria in `brief.md`; record choices and changes in `decisions.md`.
+When taking over a design project, use `printlab context PROJECT_ID` to review local preferences, agent policy, device card, materials, project metadata, brief, decisions and the latest handoff. Check the original files for missing, truncated or changed information. For a new object, use `printlab context` until it has a stable project ID.
+
+Record purpose, measured dimensions, available accessories, protected interfaces, appearance and acceptance criteria in `brief.md`. Record choices and changes in `decisions.md`.
 
 After the user chooses to make the object, use `printlab shop confirm / sync` to collect nonprinted components in the shared shopping list. Check specifications, quantities, stock and the author's instructions. The user decides purchases.
 
@@ -40,17 +42,20 @@ Before final slicing or prepared registration, ensure `Exports/vNNN/model.glb` a
 
 During design, read `printlab colors get PROJECT_ID` before proposing materials. Use the [design colors protocol](../docs/DESIGN_COLORS.md) and the workspace's `colors_*` MCP tools or CLI to define concept parts, propose inventory-based palettes and reread the user's confirmed design. Preserve named mesh nodes and recheck after geometry changes. A color confirmation does not authorize printing.
 
-Read current materials and actual loaded slots. Plan colors, part splits and surfaces using the user's choices. Show color choices on the actual model where possible; identify material names, colors and loaded/unloaded status. Evaluate orientation, support contact and removal access, color changes, nozzle roles and total time. Actually slice promising alternatives before choosing. See `x2d-final-review.md`.
+Prefer fewer changes and lower total waste even with AMS. Compare alternate orientations, colour bands and separate parts before choosing. Use available slice results for counts and grams.
 
-Deliver editable sources, geometry 3MF, the official Bambu project, sliced package and source records, clearly identifying each file's purpose. Read Bambu profiles from the user's installed official Studio and check the actual printer, nozzle, plate, material and AMS mapping. A generic material family does not establish the identity of a specialized support material.
+With A2L manual feed, read `printlab materials`, use `export-project --color '#RRGGBB' --standby` with the intended colour and matching preset, and review the actual change sequence. Studio colours are selectable independently of dry boxes. Only the user can confirm physical loads. Skip stock and slot checks for this mode. For other modes read current materials and actual loaded slots. Plan colors, part splits and surfaces using the user's choices. Show color choices on the actual model where possible; identify material names, colors and loaded/unloaded status. Evaluate orientation, support contact and removal access, color changes, nozzle roles and total time. Actually slice promising alternatives before choosing. See `x2d-final-review.md`.
+
+Deliver editable sources, geometry 3MF, the official Bambu project, sliced package and source records, clearly identifying each file's purpose. Read Bambu profiles from the user's installed official Studio and check the actual printer, nozzle, plate, material and applicable feed route. A generic material family does not establish the identity of a specialized support material.
 
 ## Preparation and printing
 
-All tracks reach a controlled `J...` task through `printlab slice`; a model, import or preview is not a ready-to-send slice. Tasks that are not yet being printed may enter the prepared list with their version, materials, accessories, estimated time and usage. Before starting, check live device state and existing tasks, obtain approval for the specific job and confirm the plate is currently clear. Approval binds the file SHA, device and material mapping; changes require rechecking. The existing 30-minute plate-clear/approval checks remain in effect.
+All tracks require a controlled `J...` task tied to the actual slice. A model, import or preview alone cannot authorize printing. Tasks may enter the prepared list with their version, materials, accessories, estimated time and usage. Before starting, check live device state and existing tasks, obtain approval for the specific job and confirm the plate is currently clear. Approval binds the file SHA, device and material mapping. Recheck any changes. Both approval and plate clearance must pass the existing 30-minute freshness checks.
 
-Use `printlab dispatch-plan --help` to assess the actual machine, feeding route and user permission choices. Preserve existing account/cloud features unless the user chooses a different mode. Route advice and tool availability are not live printing readiness. The native workbench route currently targets X2D with a separately installed, hash-locked helper/toolchain and supported device/firmware. The public package does not bundle that private native toolchain; missing dependencies block native sending. Its presence is not a promise of native sending on every printer.
+- On Linux A2L with `PRINTLAB_STUDIO_EXTERNAL=1`, use the [Linux external spool instructions](../docs/EXTERNAL_SPOOL.md). Keep Bambuddy read-only and cloud access intact. Before approval, use `printlab studio-bind` to register the reviewed Studio project and its single-plate G-code. SSH `submit --execute` clicks Send once. Never add a click or switch to a queue.
+- For other routes, use `printlab slice` for standard tasks. Check device, feeding and permissions with `printlab dispatch-plan`. Preserve account and cloud features unless the user chooses otherwise. For desktop Studio, diagnose support before controlling windows per `official-studio-dispatch.md`. Native X2D sending requires supported hardware and firmware plus a separate, hash-locked private helper and toolchain.
 
-Official Studio and supported native/queue routes use the same task binding, approval and single-dispatch records. For Studio, diagnose support before opening or controlling windows; see `official-studio-dispatch.md`. Reconcile unknown upload, queue or send results before retrying or switching routes. After each plate, physically remove the part and clear the plate before continuing. See `docs/PRINTING.md` from the workspace root.
+All routes share task binding, approval and single-dispatch records. For uncertain upload, queue or send results, reconcile the same job without sending again. Physically remove the part and clear the plate before continuing. See [Printing](../docs/PRINTING.md).
 
 ## Physical feedback and continuation
 
@@ -58,4 +63,4 @@ Record sending, device activity, actual extrusion, first layer, machine completi
 
 Material remaining may come from device reports, inventory estimates or weighing; identify the source. A software value of 100% does not establish a full physical spool. Implausible jumps or conflicting usage records require verification before treating the supply as sufficient. Do not silently convert unknown quantity into a measured amount.
 
-Save a handoff every session and continue the same project. Share portable lessons with conditions and uncertainty as described in `lessons.md`; retain personal taste, exact machine recipes and private records locally.
+When handing over new project progress, record results, checks, unresolved issues and next steps with `printlab handoff` under the same project ID. Read-only inquiries need no new handoff. Share portable lessons with conditions and uncertainty as described in `lessons.md`. Retain personal taste, exact machine recipes and private records locally.

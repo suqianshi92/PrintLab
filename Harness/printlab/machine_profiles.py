@@ -29,7 +29,7 @@ def bed_type(value):
     if name.casefold() in {'supertack plate', 'cool plate supertack', 'bambu cool plate supertack',
                            '增稳低温打印板', '低温增稳板', '增稳低温板'}:
         return 'Supertack Plate'
-    if name in {'纹理PEI打印板', '纹理 PEI 板'}:
+    if name.casefold() == 'textured pei plate' or ''.join(name.split()) in {'纹理PEI打印板', '纹理PEI板'}:
         return 'Textured PEI Plate'
     return name
 
@@ -41,6 +41,26 @@ def installed_a2l_bed(card=None):
     if model_id(confirmed.get('model') or card.get('model')) == 'A2L':
         return bed_type(confirmed.get('build_plate_description'))
     return None
+
+
+def measurement(value):
+    try:
+        if isinstance(value, bool):
+            return None
+        v = float(value)
+        return v if math.isfinite(v) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def active_nozzles(status, model):
+    nozzles = status.get('nozzles') or []
+    # Some single-tool firmware pads the array with a blank second slot.
+    # Never drop a partially populated row or change the primary tool index.
+    if (model_id(model) == 'A2L' and len(nozzles) == 2
+            and all(nozzles[1].get(k) in ('', None) for k in ('nozzle_diameter', 'nozzle_type'))):
+        return nozzles[:1]
+    return nozzles
 
 
 def _resolver():

@@ -11,7 +11,7 @@ from pathlib import Path
 import shutil
 import sys
 
-VERSION = 'printlab-a2l-1'
+VERSION = 'printlab-a2l-2'
 HASHES = {
     'dist/index.js': '18c531264cc791522cfae60d4766f8bae82b453233da6d4435be3350f3ac3306',
     'dist/safety/limits.js': '2a9f270643c7345eca6c7be204df3ceac1fc7fa74876443e51389b908df53364',
@@ -27,6 +27,13 @@ def extend(prefix):
         'dist/safety/limits.js': [('export const MACHINE_LIMITS = {',
              'export const MACHINE_LIMITS = {\n    a2l: { nozzle: 300, bed: 80, chamber: 0, volume: [330, 320, 325] },')],
          'dist/safety/print-file.js': [
+            # A2L wipe tower reheat has a trailing flag. Parse the original
+            # numeric target and keep the upstream T/N and thermal checks.
+            ("const args = parameters(argumentsText, 'A');",
+             r"""const towerReheat = model === 'a2l' && code === 'M104' && /^T0\s+S\d+(?:\.\d+)?\s+N0\s+W$/.test(argumentsText);
+                const args = parameters(towerReheat ? argumentsText.slice(0, -1).trim() : argumentsText, 'A');"""),
+            ("const nozzleIndex = ['M104', 'M109'].includes(code) && dualNozzle;",
+             "const nozzleIndex = towerReheat || (['M104', 'M109'].includes(code) && dualNozzle);"),
             ("['x2d', 'p2s'].includes(model)", "['x2d', 'p2s', 'a2l'].includes(model)"),
             ("['a1', 'a1mini'].includes(model)", "['a1', 'a1mini', 'a2l'].includes(model)"),
             ("if (!['M117', 'M118', 'M1002', 'M1006', 'M900', 'M970', 'M983.1', 'G383'].includes(code) && /[GM]\\s*\\d/i.test(argumentsText))",

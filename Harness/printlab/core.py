@@ -387,7 +387,7 @@ def context(pid=None):
             sessions = sorted((x for x in (p / "Sessions").glob("*.md") if x.name.lower() != "readme.md" and not x.is_symlink()), key=lambda x: x.stat().st_mtime, reverse=True)
             paths += sessions[:1]
     result = {"project_id": read_json(p / "project.json")["id"] if pid else None, "loaded": [], "missing": [], "documents": [],
-              "shopping": shop.view(pid), "materials": bambuddy.inventory()}
+              "shopping": shop.view(pid), "materials": bambuddy.material_view()}
     from . import onboarding
     result['onboarding'] = onboarding.view(inventory=result['materials'])
     from . import taste
@@ -544,11 +544,11 @@ def print_configuration_issues(job):
         issues.append('切片机型与已选设备档案不一致')
     if not job.get("requested_bed_type"):
         issues.append("未明确确认实际打印板；切片中的板型仅为试算配置")
-    elif job.get("curr_bed_type") != job["requested_bed_type"]:
+    elif machine_profiles.bed_type(job.get("curr_bed_type")) != machine_profiles.bed_type(job["requested_bed_type"]):
         issues.append("切片板型与明确指定的打印板不一致")
     elif machine_profiles.model_id(job.get('sliced_printer_model')) == 'A2L':
         installed = machine_profiles.installed_a2l_bed(card)
-        if installed and installed != job['requested_bed_type']:
+        if installed and installed != machine_profiles.bed_type(job['requested_bed_type']):
             issues.append(f"切片与 A2L 当前登记的打印板 {installed} 不一致，请换板后更新登记或重新切片")
     return issues
 
@@ -586,7 +586,8 @@ def slice_project(pid, machine, process, filaments, revision=None, plate=1, mapp
     if manifest.get("verified") is not True or not manifest.get("checks") or any(v is not True for v in manifest["checks"].values()):
         raise WorkflowError("Slice requires a verified build with passing checks")
     validate_build_lineage(p, revision, manifest)
-    from . import feeding
+    from . import feeding, manual_feed
+    manual = not mapping and manual_feed.enabled()
     if not mapping:
         mapping = feeding.default_mapping()
     from . import ingest
@@ -715,6 +716,8 @@ def slice_project(pid, machine, process, filaments, revision=None, plate=1, mapp
                 raise WorkflowError("Slicer returned a failure; inspect slicing.log")
             validate_3mf(out, plate)
             job.update(slice_metadata(out, plate))
+            if manual and machine_profiles.model_id(job['sliced_printer_model']) == 'A2L':
+                job['mapping'] = manual_feed.archive_mapping(out)
             job['startup_audit'] = slicer_guard.assert_safe_archive(out, plate)
             if input_inspection is not None:
                 output_inspection = input_inspection
@@ -754,12 +757,14 @@ def job_fingerprint(p, jd, job):
         raise WorkflowError("Project revision changed; previous approval is stale")
     if not machine_profiles.single_nozzle_model(job.get('sliced_printer_model')) and (job.get("mapping", {}).get("fts_installed") is not False or fts_declaration() is not False):
         raise WorkflowError("FTS hardware declaration changed or is unconfirmed; previous route approval is invalid")
-    from . import feeding
-    if feeding.is_external(job.get('mapping', {})):
+    from . import feeding, manual_feed
+    if manual_feed.manual(job.get('mapping', {})):
+        manual_feed.validate(job['mapping'], job.get('sliced_printer_model'))
+    elif feeding.is_external(job.get('mapping', {})):
         feeding.bound_record(job['mapping'], job.get('printer_id'), job.get('sliced_printer_model'))
     from . import linux_studio
     if linux_studio.is_dialog(job):
-        linux_studio.validate_artifact(jd, job)
+        linux_studio.validate_binding(job)
     else:
         validate_3mf(jd / job["artifact"], job.get("plate", 1))
     current_source = revision_files(p, job["revision"])
@@ -788,22 +793,14 @@ def job_fingerprint(p, jd, job):
 
 def approve(pid, jid, confirmation="", plate_clear=False, confirmation_event_id=None):
     confirmation_facts = None
-    if confirmation_event_id:
-        from . import confirmation as confirmation_module
-        confirmation_facts = confirmation_module.approval_facts(pid, jid, confirmation_event_id)
-        confirmation = confirmation_facts["print_authorized"]["quote"]
-        plate_clear = True
-    if not plate_clear:
-        raise WorkflowError("Explicit build-plate-clear confirmation is required")
-    if not confirmation_facts and (not confirmation or not any(t in confirmation.lower() for t in ("确认打印", "开始打印", "approve print", "start print"))):
-        raise WorkflowError("Record the user's explicit print confirmation, not design approval")
+    if not confirmation_event_id:
+        if not plate_clear:
+            raise WorkflowError("Explicit build-plate-clear confirmation is required")
+        if not confirmation or not any(t in confirmation.lower() for t in ("确认打印", "开始打印", "approve print", "start print")):
+            raise WorkflowError("Record the user's explicit print confirmation, not design approval")
     if config().get("printer_id") is None:
         raise WorkflowError("Configure and verify the target printer before approval")
     with lock("printer"):
-        if confirmation_event_id:
-            from . import confirmation as confirmation_module
-            confirmation_facts = confirmation_module.approval_facts(pid, jid, confirmation_event_id)
-            confirmation = confirmation_facts["print_authorized"]["quote"]
         p = project_path(pid)
         jd = job_path(pid, jid)
         job = read_json(jd / "job.json")
@@ -813,11 +810,16 @@ def approve(pid, jid, confirmation="", plate_clear=False, confirmation_event_id=
             raise WorkflowError("Only a fresh sliced job can be approved")
         from . import slicer_guard
         from . import linux_studio
-        if linux_studio.is_dialog(job) and not confirmation_facts:
+        if linux_studio.is_dialog(job) and not confirmation_event_id:
             raise WorkflowError('Linux Studio requires a recorded exact-task confirmation event')
         slicer_guard.assert_safe_job(jd, job)
+        fingerprint = job_fingerprint(p, jd, job)
+        if confirmation_event_id:
+            from . import confirmation as confirmation_module
+            confirmation_facts = confirmation_module.require_facts(jd, job, fingerprint, confirmation_event_id)
+            confirmation = confirmation_facts["print_authorized"]["quote"]
         receipt = {"job_id": jid, "approved_at": now(), "confirmation": confirmation,
-                   "plate_clear": True, "fingerprint": job_fingerprint(p, jd, job)}
+                   "plate_clear": True, "fingerprint": fingerprint}
         if confirmation_facts:
             receipt["recorded_at"] = receipt["approved_at"]
             receipt["plate_clear_confirmed_at"] = confirmation_facts["plate_clear"]["recorded_at"]

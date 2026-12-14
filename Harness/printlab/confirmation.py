@@ -75,7 +75,7 @@ def resolve(jd, job, fingerprint, event_id=None):
             if name in FACTS:
                 facts[name] = {'value':value,'quote':row.get('quote'),'source':row.get('source'),
                                'recorded_at':row.get('confirmed_at') or row.get('recorded_at'),'event_id':row.get('id')}
-    for name in ('plate_clear','print_authorized'):
+    for name in ('plate_clear','print_authorized','material_loaded'):
         fact = facts.get(name)
         if fact:
             age = _age(fact['recorded_at'])
@@ -87,6 +87,10 @@ def approval_facts(pid, jid, event_id):
     p, jd = core.project_path(pid), core.job_path(pid, jid)
     job = core.read_json(jd/'job.json')
     fingerprint = core.job_fingerprint(p,jd,job)
+    return require_facts(jd, job, fingerprint, event_id)
+
+
+def require_facts(jd, job, fingerprint, event_id):
     facts = resolve(jd,job,fingerprint,event_id)
     if any(not facts.get(k,{}).get('value') or not facts.get(k,{}).get('fresh') for k in ('print_authorized','plate_clear')):
         raise core.WorkflowError('Current exact-task print authorization and cleared-plate facts are required')
@@ -146,7 +150,21 @@ def card(pid, jid=None, device=None):
                        'english_label':normalized.get('english_label'), 'material_number':normalized.get('material_number'),
                        'route_text':normalized.get('route',{}).get('text'), 'slot_state':normalized.get('state'),
                        'route_matches':normalized.get('diagnostics',{}).get('physical_extruder_id') == (mapping.get('extruder_mapping',[])[i] if i<len(mapping.get('extruder_mapping',[])) else None) if normalized else None})
-    if mapping.get('use_ams') is False:
+    from . import manual_feed
+    manual = manual_feed.manual(mapping)
+    details = {}
+    if manual:
+        plan = mapping['manual_plan']
+        routes = [dict(filament_index=e['id'], slot_number=None, ams_id=None, physical_extruder=0,
+                       material=e['name'], material_type=e['material'], color=e['color'],
+                       route_text='手动进料 → 单喷嘴', evidence_basis='studio_gcode', route_matches=None)
+                  for e in plan['filaments']]
+        details = dict(manual_plan=manual_feed.summary(plan), **manual_feed.advice(raw, mapping))
+        material = facts.get('material_loaded', {})
+        if not dispatched and (material.get('value') is False or
+                (details['material_check_required'] and not (material.get('fresh') and material.get('value')))):
+            missing.append(dict(key='material_loaded', label='核实本盘实际起始材质', needs_user=True))
+    elif mapping.get('use_ams') is False:
         from . import feeding
         saved = feeding.current()
         routes = [{'filament_index': 1, 'slot_number': None, 'ams_id': None, 'physical_extruder': 0,
@@ -159,7 +177,7 @@ def card(pid, jid=None, device=None):
     return {'project_id':project['id'],'project_name':project['name'],'revision':job['revision'],'job_id':jid,
             'state':job['state'],'plate_type':job.get('curr_bed_type') or plate,'known_plate_type':plate,
             'artifact_sha256':job.get('artifact_sha256'),'estimates':job.get('estimates'),
-            'routes':routes,'facts':facts,'missing':missing,'already_dispatched':dispatched,
+            'routes':routes,'facts':facts,'missing':missing, **details,'already_dispatched':dispatched,
             'can_approve':not missing and not dispatched and job.get('state') in {'awaiting_approval','approved'},
             'device_fresh':fresh_device,'observed_at':(device or {}).get('updated_at'),
             'device_note':'设备状态只用于核对；软件与下发安全门仍需实时检查。'}

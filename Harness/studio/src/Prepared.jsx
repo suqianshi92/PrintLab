@@ -29,6 +29,7 @@ function SenderSetup({items}){
  async function enable(){if(!topLevel||busy)return;setBusy(true);setError('');try{const session=await json('/api/prepared/session');const result=await json('/api/prepared/sender/enable',{method:'POST',headers:{'Content-Type':'application/json','X-PrintLab-CSRF':session.csrf_token},body:JSON.stringify({request_permissions:true})});setNotice(result.message||'请在 macOS 系统设置中检查并勾选 PrintLab发送助手，然后刷新权限状态。');setConfirm(false);await refresh()}catch(e){setError(`暂时无法启用发送助手：${e.message}`)}finally{setBusy(false)}}
  if(items?.length&&items.every(item=>item.transport==='bambuddy_queue'))return null;
  if(!cap&&!error)return null;
+ if(cap?.transport==='bambu_studio_ssh')return <section className="sender-setup"><h2>官方 Studio 发送</h2><p>{cap.message}</p></section>;
  if(cap?.setup_supported===false)return <section className="sender-setup" aria-label="Windows 打印交接"><h2>Windows 发送通道</h2><p>已绑定 Bambuddy 队列通道的任务可逐项核验并启动。需要官方 Studio 的任务继续使用下方交接步骤。</p><a href="https://github.com/AFangTeam/PrintLab/blob/main/docs/WINDOWS.md" target="_blank" rel="noreferrer">查看 Windows 打印步骤</a></section>;
  if(cap?.available===true&&!cap?.setup_required&&!notice&&!error)return null;
  const permission=value=>value===true?'已授权':value===false?'待授权':'待核实';

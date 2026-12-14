@@ -19,16 +19,17 @@ def artifact(tmp_path, command='G1 X320 Y310 Z0.2 E1'):
     return {'artifact': path.name, 'artifact_sha256': core.digest(path), 'plate': 1}
 
 
-@pytest.mark.parametrize('command', ['G1 X320 Y310 Z0.2 E1', 'G390.7 M6 G4 C3'])
+@pytest.mark.parametrize('command', ['G1 X320 Y310 Z0.2 E1', 'G390.7 M6 G4 C3', 'M104 T0 S220 N0 W'])
 def test_a2l_retains_own_identity_and_extension_provenance(tmp_path, command):
     result = inspection.inspect(tmp_path, artifact(tmp_path, command))
     assert result['ok'] and not result['executed']
     assert result['receipt']['selection']['bambu_model'] == 'a2l'
-    assert result['receipt']['printlab_extension']['version'] == 'printlab-a2l-1'
+    assert result['receipt']['printlab_extension']['version'] == 'printlab-a2l-2'
     assert result['inspection']['nozzleDiameters'] == [.4]
 
 
 @pytest.mark.parametrize('command', [
+    'M104 T0 S301 N0 W', 'M104 T0 S220 N1 W', 'M104 T0 S220 N0 W M104 S400',
     'M104 S301', 'M140 S81',
     'G390.7 M6 G6 C3 M104 S400', 'G390.7 M6 G6 C99',
     'M975 S1 R1 M104 S400', 'SYNC R1 T120',

@@ -73,7 +73,7 @@ function Chart({items, chosen, paint, part}){
     <div className="cs-caption">{current?<><i className="cs-chip" style={{backgroundColor:current.hex}}/>
       <div><strong>{colorName(current)}</strong>
       <span>{[current.name!==colorName(current)?current.name:null,current.material,current.series,current.number,
-        current.source==='reference'?'参考色 · 非库存':current.source==='custom'?'自定义设计色':current.loaded|| (current.source==='chart'?'本地色卡':current.unavailable?'库存待核对':'库存')].filter(Boolean).join(' · ')}</span></div></>:
+        current.source==='reference'?'参考色 · 非库存':current.source==='custom'?'自定义设计色':current.loaded|| (current.source==='studio'?'Studio 常用色':current.source==='chart'?'本地色卡':current.unavailable?'库存待核对':'库存')].filter(Boolean).join(' · ')}</span></div></>:
       <span>{items.length?'点一下色块，给'+partName(part)+'换色。':'库存暂不可用，可点 ＋ 自定义设计色。'}</span>}</div>
   </section>;
 }

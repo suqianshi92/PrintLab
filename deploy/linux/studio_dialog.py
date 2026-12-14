@@ -13,9 +13,18 @@ ROOT = Path('/data/printlab/workspace/Project')
 TITLE = '发送打印任务'
 # Studio 2.9.2.62, zh_CN, dark, 100%. Custom wx panels have no accessibility action.
 # Match only the foreground controls, never an absolute screen position.
-SEND = 'd2c8ae6b782acca7845edcf72e07cfa990cb7df40dd6ba7adef358fca6cd5326'
+# Reviewed 80x32 enabled 发送 buttons, including both observed font sizes
+# and two observed fill colours. Never accept a button by its colour or location.
+SEND_BUTTONS = {
+    'd2c8ae6b782acca7845edcf72e07cfa990cb7df40dd6ba7adef358fca6cd5326',
+    'c661a9e6a973f881d65a387686299a76c2b1a386a98606a4b4f63d845b3cd977',
+    'bdd1fa4d7f39f1c9b3b8478c5de524e6f0981b6a35092c2941a0509bb3e996af',
+}
 DEVICE = '4245c05bfcd9be3154c958723583763b9148a00c5c37ef262c0f6a191d3de76e'
 EXT = '5c1da8e5a8bd841c379a060cc4683926dcf30557c960044089c68406ff5541d5'
+# Dark spools change the contrast of the Ext caption. Match the entire
+# reviewed black PETG tile (67 x 52), including material and slot.
+BLACK_PETG_EXT_TILE = 'ec977fda29e0b31af537aeb773cc9c3080f55ed0fa30d98e0c079802075aea69'
 OFF = '131e70ebe2a406271e7d0426e48f7063408c83786f4cbe9b5a61afa3702f8dc6'
 
 
@@ -53,7 +62,76 @@ def dialog_bed(labels):
             if compact == name or (compact.endswith('...') and len(compact[:-3]) >= 2
                                    and name.startswith(compact[:-3])):
                 matches.append(bed)
-    return single(matches, '纹理 PEI 或增稳低温打印板')
+    return single(set(matches), '纹理 PEI 或增稳低温打印板')
+
+
+def send_button_matches(rgb):
+    """Allow up to four pixels of label displacement inside the same control.
+
+    Move only the text, retaining the entire border and every non-background
+    pixel. A candidate must reconstruct a reviewed button byte for byte.
+    """
+    if len(rgb) != 80*32*3:
+        return False
+    if hashlib.sha256(rgb).hexdigest() in SEND_BUTTONS:
+        return True
+    rows = [rgb[i:i+240] for i in range(0, len(rgb), 240)]
+    fill = rows[16][24:27]
+    ink = [(x, y) for y, row in enumerate(rows) for x in range(8, 72)
+           if row[3*x:3*x+3] != fill]
+    if not ink:
+        return False
+    xs, ys = zip(*ink)
+    left, top = min(xs), min(ys)
+    width, height = max(xs)-left+1, max(ys)-top+1
+    label = [row[left*3:(left+width)*3] for row in rows[top:top+height]]
+    frame = [row[:24] + fill*64 + row[-24:] for row in rows]
+    for y in range(max(0, top-4), min(top+4, 32-height)+1):
+        for x in range(max(8, left-4), min(left+4, 72-width)+1):
+            candidate = frame.copy()
+            for i, line in enumerate(label, y):
+                candidate[i] = frame[i][:x*3] + line + frame[i][(x+width)*3:]
+            if hashlib.sha256(b''.join(candidate)).hexdigest() in SEND_BUTTONS:
+                return True
+    return False
+
+
+def manual_checkbox(rgb):
+    """Recognize the pinned 18px check_on.svg, not just a green background."""
+    require(len(rgb) == 18*18*3, '无法读取外挂多色开关')
+    if hashlib.sha256(rgb).hexdigest() == OFF:
+        return False
+
+    def color(x,y):
+        i = (y*18+x)*3
+        return rgb[i:i+3]
+
+    def green(x,y):
+        r,g,b = color(x,y)
+        return g > 115 and g-r > 60 and g-b > 38
+
+    # The check mark runs from (4,8) via (9,12) to (15,6).
+    def white(x,y):
+        return any(min(color(u,v)) > 175 for u in range(x-1,x+2) for v in range(y-1,y+2))
+
+    require(all(green(x,y) for x,y in ((3,3),(14,3),(3,14),(14,14),(8,5)))
+            and all(white(x,y) for x,y in ((4,8),(6,10),(8,11),(11,10),(13,7),(14,6)))
+            and sum(green(x,y) for x in range(1,17) for y in range(1,17)) >= 190,
+            '无法确认外挂料多色开关，请核对选项、缩放和遮挡')
+    return True
+
+
+def ext_tile(rgb):
+    require(len(rgb) == 67*52*3, '无法读取耗材映射')
+    digest = hashlib.sha256(rgb).hexdigest()
+    caption = b''.join(rgb[(67*y+5)*3:(67*y+62)*3] for y in range(24,47))
+    # Dark backgrounds change antialiasing and icon contrast. Match the Ext
+    # lettering separately, then bind the full tile, including its colour.
+    mask = bytes(int(rgb[(67*y+x)*3] > 145) for y in range(26,42) for x in range(26,51))
+    require(digest == BLACK_PETG_EXT_TILE or hashlib.sha256(caption).hexdigest() == EXT
+            or hashlib.sha256(mask).hexdigest() == '7680c21283bb9dfef9c0972e1a19cfa717aa9b660c932b997fe9466750e8b562',
+            '请核对所有实际使用的耗材均映射到 Ext')
+    return digest
 
 
 def panel(pid, title):
@@ -90,29 +168,56 @@ def panel(pid, title):
             walk(child)
 
     walk(frame)
-    require({title, '外挂料多色打印', '打印机', '耗材丝'} <= set(labels), '任务、板型或供料面板不符')
-    weight = single((v for v in labels if re.fullmatch(r'[0-9.]+ g', v)), '用量')
-    duration = single((v for v in labels if re.fullmatch(r'(?:\d+[dhms])+', v)), '时间')
+    require(title in labels, '任务标题不符')
+    # Labels may be rounded, translated or hidden. Only use unambiguous
+    # readings as a cross-check, never as an identifier.
+    def reading(pattern):
+        values = {v for v in labels if re.fullmatch(pattern, v, re.I)}
+        return values.pop() if len(values) == 1 else None
+
+    weight = reading(r'[0-9]+(?:[.,][0-9]+)?\s*g')
+    duration = reading(r'(?:\d+\s*[dhms]\s*)+')
     screen = Gdk.get_default_root_window()
 
-    def pixels(size, name, expected=None, crop=None):
-        x, y = single(set(boxes.get(size, [])), name)
-        dx, dy, w, h = crop or (0, 0, *size)
-        pic = Gdk.pixbuf_get_from_window(screen, x+dx, y+dy, w, h)
-        require(pic and pic.get_n_channels() == 3 and (pic.get_width(), pic.get_height()) == (w, h),
+    def capture(size, name, origin=None):
+        x, y = origin or single(set(boxes.get(size, [])), name)
+        w, h = size
+        pic = Gdk.pixbuf_get_from_window(screen, x, y, w, h)
+        require(pic and pic.get_n_channels() == 3 and (pic.get_width(), pic.get_height()) == size,
                 name+' 控件被遮挡或超出屏幕')
         data, stride = pic.get_pixels(), pic.get_rowstride()
-        value = hashlib.sha256(b''.join(data[i*stride:i*stride+w*3] for i in range(h))).hexdigest()
-        require(not expected or expected == value, name+' 校验失败，请检查界面、缩放和遮挡')
-        return value
+        return b''.join(data[i*stride:i*stride+w*3] for i in range(h))
 
-    pixels((300, 60), 'A2L 0.4 mm', DEVICE)
-    pixels((67, 52), 'Ext', EXT, (5, 24, 57, 23))
-    pixels((18, 18), '单卷', OFF)
-    pixels((80, 32), '发送', SEND)
-    proof = dict(bed_type=dialog_bed(labels), duration=duration, weight=weight, slot=pixels((67, 52), '耗材'),
+    def pixels(size, name):
+        return hashlib.sha256(capture(size, name)).hexdigest()
+
+    def tiles():
+        positions = sorted(set(boxes.get((67,52), [])), key=lambda xy: (xy[1], xy[0]))
+        require(positions, '缺少 Ext 耗材映射')
+        return [ext_tile(capture((67,52), '耗材', xy)) for xy in positions]
+
+    require(pixels((300,60), 'A2L 0.4 mm') == DEVICE, '设备控件校验失败，请检查型号、缩放和遮挡')
+    slots = tiles()
+    multi = manual_checkbox(capture((18,18), '外挂多色'))
+    require(not multi or '外挂料多色打印' in labels, '未找到官方外挂料多色打印选项')
+    require(send_button_matches(capture((80,32), '发送')), '未识别已启用的发送按钮，请检查缩放和遮挡')
+    require(slots == tiles(), '校验期间耗材控件已变化')
+    proof = dict(bed_type=dialog_bed(labels), duration=duration, weight=weight,
+                 slot=slots[0] if len(slots)==1 else slots, ext_count=len(slots), manual_multi=multi,
                  options=pixels((670, 85), '选项'), preview=pixels((198, 198), '预览'))
     return proof, boxes[(80, 32)][0]
+
+
+def dialog_identity(proof):
+    return {k: v for k, v in proof.items() if k not in ('duration', 'display_duration', 'weight')}
+
+
+def matches_dialog(current, saved):
+    actual = dialog_identity(current)
+    if 'manual_multi' not in saved and 'ext_count' not in saved and actual.get('manual_multi') is False and actual.get('ext_count') == 1:
+        # Pre-upgrade approvals could only describe a single Ext tile.
+        del actual['manual_multi'], actual['ext_count']
+    return actual == dialog_identity(saved)
 
 
 def snapshot():
@@ -127,7 +232,7 @@ def snapshot():
     model = single((d for d in Path('/tmp/bamboo_model').glob('*/*#'+pid+'#*')
                     if (d/'lock.txt').is_file() and (d/'lock.txt').read_text().strip() == pid), 'Studio 工程')
     source = Path((model/'origin.txt').read_text().strip()).resolve(strict=True)
-    require(source.is_relative_to(ROOT) and source.suffix == '.3mf' and source.stem == title,
+    require(source.is_relative_to(ROOT) and source.suffix.lower() == '.3mf' and source.stem == title,
             '工程路径或任务标题不符，请从项目 Print/版本 目录打开已保存的 3MF')
     gcode = single((model/'Metadata').glob('.'+pid+'.*.gcode'), '本次切片')
     require(gcode.is_file() and not gcode.is_symlink() and gcode.stat().st_size > 0, 'Studio 切片无效')
@@ -200,7 +305,8 @@ def run(request):
                 and jd.parent.parent.name.startswith(request['pid']+'-'), '打印记录目录不匹配')
         job, approval, receipt = [json.loads((jd/name).read_text()) for name in
                                   ('job.json', 'approval.json', 'dispatch.json')]
-        require(not (jd/'HOLD-DO-NOT-PRINT.md').exists() and job['state'] == 'dispatching' and job['mapping']['studio_dialog'] == proof
+        require(not (jd/'HOLD-DO-NOT-PRINT.md').exists() and job['state'] == 'dispatching'
+                and matches_dialog(proof, job['mapping']['studio_dialog'])
                 and job['id'] == receipt['job_id'] == approval['job_id'] == jd.name
                 and receipt['state'] == 'awaiting_ui_send' and receipt['command_sent'] is False
                 and receipt['artifact_sha256'] == job['artifact_sha256'] == proof['gcode_sha256']

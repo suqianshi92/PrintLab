@@ -76,16 +76,22 @@ def _swatch(row, source, loaded=None):
 
 
 def palette():
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        stock, status = pool.submit(bambuddy.inventory), pool.submit(bambuddy.device)
-        stock, status = stock.result(), status.result()
+    from . import manual_feed
+    if manual_feed.enabled():
+        stock, status = bambuddy.material_view(), {}
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            stock, status = pool.submit(bambuddy.inventory), pool.submit(bambuddy.device)
+            stock, status = stock.result(), status.result()
     slots = {}
     for group in (status.get('material_slots') or {}).get('modules', []):
         for slot in group.get('slots', []):
             if (slot.get('fresh') and slot.get('state') == 'loaded' and slot.get('assignment_matches')
                     and slot.get('spool_id') is not None and not status.get('stale') and status.get('state') == 'online'):
                 slots[slot['spool_id']] = slot
-    result = []
+    result = [dict(id='studio-'+_hash(c)[:16], name=c['name'], hex=c['color'],
+                   material=c.get('material') or '', profile_id=c['profile_id'], source='studio', loaded=None)
+              for c in stock.get('manual_feed', {}).get('colors', [])]
     for row in stock.get('items', []):
         slot = slots.get(row.get('id'))
         loaded = None

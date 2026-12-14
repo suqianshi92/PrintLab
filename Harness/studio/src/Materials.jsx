@@ -6,7 +6,29 @@ import './materials.css';
 const states={loaded:'已装料',empty:'空槽',identifying:'识别中',unidentified:'已装 · 信息未识别',unknown:'状态未知'};
 const stamp=value=>{if(value==null)return '未知';const n=typeof value==='number'?value*1000:value;const d=new Date(n);return Number.isNaN(+d)?'未知':d.toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})};
 
+function ManualFeed({device}) {
+ const {colors=[],plate}=device.manual_feed;
+ const tray=device.printer?.vt_tray?.find(t=>t.id===254);
+ const rgba=tray?.tray_color?.replace(/^#/,'');
+ const swatch=rgba&&/^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(rgba)?'#'+rgba.slice(0,6).toUpperCase():null;
+ const named=colors.find(c=>c.color===swatch&&c.profile_id===tray?.tray_info_idx);
+ return <section className="material-slots-section" aria-label="手动供料">
+  <div className="section-heading"><div><span className="eyebrow">BAMBU STUDIO</span><h2>手动供料</h2></div></div>
+  <div className="manual-feed-line"><span>外挂料盘 · 单喷嘴</span>
+   <span>登记板型  {plate==='Supertack Plate'?'增稳低温打印板':plate||'未登记'}</span>
+   <span>设备报告{device.stale?'（旧）':''}  {swatch&&<i className="manual-swatch" style={{background:swatch}}/>}
+    {named?[named.material,named.name].join(' '):[tray?.tray_type,swatch].filter(Boolean).join(' ')||'未知'}</span>
+  </div>
+  <h3>常用配色</h3>
+  <div className="manual-palette">{colors.map(c=><div key={c.profile_id+c.color}>
+   <i className="manual-swatch" style={{background:c.color}}/><div><strong>{c.name}</strong><small>{c.material} · {c.color}</small></div>
+  </div>)}</div>
+  <p className="material-support-note">可在 Studio 工程中增减颜色。设备记录仅供参考，按每盘换料计划备料。</p>
+ </section>;
+}
+
 export function AMSSlots({device,onRefresh}) {
+ if(device?.manual_feed) return <ManualFeed device={device}/>;
  const data=device?.material_slots,modules=data?.modules||[];
  return <section className="material-slots-section" aria-label="当前供料"><div className="section-heading"><div><span className="eyebrow">LOADED MATERIALS</span><h2>当前装料</h2></div>{onRefresh&&<button className="button secondary" onClick={onRefresh}><RefreshCw size={16}/>刷新装料</button>}</div>
  <div className="material-read-time"><Clock3 size={16}/><span>读取 {stamp(data?.observed_at||device?.updated_at)} · 设备数据 {stamp(modules.length?data?.source_timestamp:device?.telemetry_at)}{(modules.length?!data?.fresh:device?.stale!==false)?' · 已过期或时间未知':''}</span></div>

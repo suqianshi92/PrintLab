@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from . import core, materials
+from . import core, materials, manual_feed
 
 
 class Client:
@@ -41,6 +41,10 @@ class Client:
         r = self.http.get(path.lstrip("/"))
         r.raise_for_status()
         return r.json()
+
+    def request_status(self, printer_id):
+        """PRINTERS_READ endpoint. Request telemetry only, never acknowledge a plate or start a job."""
+        self.http.post(f"printers/{printer_id}/refresh-status", timeout=3).raise_for_status()
 
     def post(self, path, **kwargs):
         r = self.http.post(path.lstrip("/"), **kwargs)
@@ -82,8 +86,9 @@ def device():
     result = {"state": "unconfigured", "message": "打印机尚未连接；没有实时状态。", "updated_at": None, "printer": None}
     if pid is None:
         return result
-    saved_load = feeding.current()
-    if saved_load['record'].get('printer_id') == pid:
+    if manual_feed.enabled():
+        result['manual_feed'] = manual_feed.overview()
+    elif (saved_load := feeding.current())['record'].get('printer_id') == pid:
         result['external_spool'] = {k: v for k, v in saved_load['record'].items() if k != 'source'}
     client = None
     try:
@@ -105,8 +110,9 @@ def device():
                       message="已连接；设备数据时间未知或已过期。" if online and stale else "设备已连接。" if online else "打印机离线；状态不可用于开始打印。")
         assignments, spools = [], []
         try:
-            assignments = client.get("inventory/assignments")
-            spools = client.get("inventory/spools")
+            if 'manual_feed' not in result:
+                assignments = client.get("inventory/assignments")
+                spools = client.get("inventory/spools")
         except (httpx.HTTPError, ValueError, core.WorkflowError):
             pass  # Failure to enrich names must not turn a connected device into offline.
         result["material_slots"] = materials.slot_overview(raw, assignments, spools,
@@ -134,6 +140,12 @@ def device():
 
 def material_quantity(spool, baseline=None):
     return materials.quantity(spool, baseline)
+
+
+def material_view():
+    if manual_feed.enabled():
+        return dict(state='manual', kind='studio_palette', items=[], manual_feed=manual_feed.overview())
+    return inventory()
 
 
 def inventory():
@@ -171,11 +183,13 @@ def reported_trays(status):
     return trays
 
 
-def validate_ready(status, mapping, *, cleared_finished=False, cancelled_reprint=None, printer_model=None):
+def validate_ready(status, mapping, *, cleared_finished=False, cancelled_reprint=None, printer_model=None, reviewing=False):
     from .machine_profiles import single_nozzle_model
     single_nozzle = single_nozzle_model(printer_model)
     external = feeding.is_external(mapping)
-    status = feeding.effective_status(status, mapping, printer_model)
+    manual = manual_feed.manual(mapping)
+    if not manual:
+        status = feeding.effective_status(status, mapping, printer_model)
     if status.get("connected") is not True:
         raise core.WorkflowError("Printer is disconnected")
     from . import cancelled_transition
@@ -203,7 +217,7 @@ def validate_ready(status, mapping, *, cleared_finished=False, cancelled_reprint
     if external and mapping.get("transport") != "bambuddy_queue":
         from . import linux_studio, machine_profiles
         if not (linux_studio.enabled() and machine_profiles.model_id(printer_model) == 'A2L'
-                and mapping.get('transport') == 'bambu_studio' and mapping.get('studio_dialog')):
+                and mapping.get('transport') == 'bambu_studio' and (reviewing or mapping.get('studio_dialog'))):
             raise core.WorkflowError("External single-spool adapter requires the Bambuddy queue route or a bound Linux Studio dialog")
     ams = mapping.get("ams_mapping")
     extruders = mapping.get("extruder_mapping")
@@ -222,6 +236,9 @@ def validate_ready(status, mapping, *, cleared_finished=False, cancelled_reprint
         raise core.WorkflowError("FTS absence requires explicit dated user confirmation; unknown/null telemetry is insufficient")
     if not single_nozzle and mapping.get("fts_installed") is not False:
         raise core.WorkflowError("Approved route must explicitly bind fts_installed:false to the current hardware declaration")
+    if manual:
+        manual_feed.validate_feed(status, mapping)
+        return
     trays = reported_trays(status)
     for slot, extruder in zip(ams, extruders):
         tray = trays.get(slot)
@@ -250,6 +267,7 @@ def verify_machine_identity(client, job):
         metadata = client.get(f"printers/{job['printer_id']}")
         if metadata.get('id') != job['printer_id'] or model_id(metadata.get('model')) != model_id(job['sliced_printer_model']):
             raise core.WorkflowError('Live selected printer identity differs from the sliced machine profile')
+        return metadata
 
 
 def validate_support_profile_identity(settings, tray, index):
@@ -290,7 +308,8 @@ def validate_slice_route(jd, job, status):
         with zipfile.ZipFile(core.safe_path(jd, job["artifact"])) as z:
             settings = json.loads(z.read("Metadata/project_settings.config"))
             root = ET.fromstring(z.read("Metadata/slice_info.config"))
-        if settings.get("curr_bed_type") != job.get("requested_bed_type"):
+        from .machine_profiles import bed_type
+        if bed_type(settings.get("curr_bed_type")) != bed_type(job.get("requested_bed_type")):
             raise ValueError("Sliced plate type differs from the explicitly confirmed physical plate")
         physical = settings["physical_extruder_map"]
         plates = [p for p in root.findall(".//plate") if any(m.get("key") == "index" and m.get("value") == str(job["plate"]) for m in p.findall("metadata"))]
@@ -323,10 +342,15 @@ def validate_slice_route(jd, job, status):
         if actual != expected:
             raise ValueError("Slice assignment differs from approved mapping")
         types = settings["filament_type"]
+        if manual_feed.manual(mapping):
+            expected = manual_feed.archive_mapping(core.safe_path(jd, job["artifact"]))
+            if any(mapping.get(k) != v for k,v in expected.items()):
+                raise ValueError('手动供料计划与刀路不一致')
+            return
         if feeding.is_external(mapping):
             declared = feeding.bound_record(mapping, job.get('printer_id'), job.get('sliced_printer_model'))
             if (len(types) != 1 or settings.get('filament_ids') != [declared['profile_id']]
-                    or [str(c).lstrip('#').upper() for c in settings.get('filament_colour', [])] != [declared['color']]):
+                    or [materials.rgba(c) for c in settings.get('filament_colour', [])] != [declared['color']]):
                 raise ValueError('External spool preset or color differs from the selected slice')
         status = feeding.effective_status(status, mapping, job.get('sliced_printer_model'))
         trays = reported_trays(status)
@@ -349,10 +373,12 @@ def validate_slice_route(jd, job, status):
 
 
 def validate_native_filaments(status, mapping):
+    if manual_feed.manual(mapping):
+        return  # Validated by validate_ready and the official toolpath, no AMS inventory.
     status = feeding.effective_status(status, mapping)
     if feeding.is_external(mapping):
         declared = feeding.bound_record(mapping, status.get('id'))
-        if mapping.get('filament_types') != [declared['material']] or mapping.get('filament_colours') != [declared['color']]:
+        if mapping.get('filament_types') != [declared['material']] or [materials.rgba(c) for c in mapping.get('filament_colours', [])] != [declared['color']]:
             raise core.WorkflowError('External material/color binding differs from the confirmed load')
         return
     trays = reported_trays(status)
@@ -363,7 +389,7 @@ def validate_native_filaments(status, mapping):
         if not expected_color or not expected_material:
             raise core.WorkflowError('Native route requires explicitly identified filament')
         tray = trays[route[0]]
-        if tray.get('tray_color', '').upper() != expected_color.upper() or tray.get('tray_sub_brands') != expected_material:
+        if not materials.same_color(tray.get('tray_color'), expected_color) or tray.get('tray_sub_brands') != expected_material:
             raise core.WorkflowError('Live filament colour or series differs from approved material')
     else:
         types = mapping.get('filament_types', [])
@@ -374,12 +400,12 @@ def validate_native_filaments(status, mapping):
         for i, slot in enumerate(route):
             tray = trays[slot]
             if (not types[i] or not colours[i] or str(tray.get('tray_type', '')).upper() != types[i].upper()
-                    or str(tray.get('tray_color', '')).upper() != colours[i].upper()
+                    or not materials.same_color(tray.get('tray_color'), colours[i])
                     or (tray.get('tray_sub_brands') or '') != series[i]):
                 raise core.WorkflowError('Live filament colour, material or series differs from approved mixed route')
 
 
-def preflight(p, jd, job, approval, client, *, native=False, official=False):
+def validate_approval(p, jd, job, approval):
     if job.get("trial_only") or core.print_configuration_issues(job):
         raise core.WorkflowError("Trial slice cannot be submitted; configure the printer, route and physical plate then re-slice")
     if job.get("state") != "approved":
@@ -388,8 +414,11 @@ def preflight(p, jd, job, approval, client, *, native=False, official=False):
         raise core.WorkflowError("Dispatch receipt already exists; reconcile status before any manual retry")
     if not approval or approval.get("revoked") or not approval.get("plate_clear") or approval.get("fingerprint") != core.job_fingerprint(p, jd, job):
         raise core.WorkflowError("Valid approval for these exact files and mappings is required")
-    from . import slicer_guard
-    from . import linux_studio
+
+
+def preflight(p, jd, job, approval, client, *, native=False, official=False):
+    from . import slicer_guard, linux_studio
+    validate_approval(p, jd, job, approval)
     dialog = linux_studio.is_dialog(job)
     if linux_studio.enabled() and feeding.is_external(job['mapping']) and not dialog:
         from . import machine_profiles
@@ -415,7 +444,7 @@ def preflight(p, jd, job, approval, client, *, native=False, official=False):
                 raise core.WorkflowError("Original confirmation expired; recording a new approval does not refresh it")
     if not dialog:
         status = client.get(f"printers/{job['printer_id']}/status")
-    verify_machine_identity(client, job)
+    device = verify_machine_identity(client, job)
     device_card = core.read_json(core.ROOT / "Library/Devices/X2D/device.json", {})
     model = device_card.get("model") or device_card.get("user_confirmed", {}).get("model") or job.get("sliced_printer_model", "")
     if not native and not official and "X2D" in str(model).upper() and status.get("sdcard") is not True:
@@ -429,7 +458,11 @@ def preflight(p, jd, job, approval, client, *, native=False, official=False):
     validate_ready(status, job["mapping"], cleared_finished=native or official, cancelled_reprint=cancelled_reprint,
                    printer_model=job.get('sliced_printer_model'))
     if dialog:
-        linux_studio.validate_device(client, job, status)
+        linux_studio.validate_device(device, job, status)
+        if manual_feed.manual(job['mapping']):
+            from . import confirmation
+            facts = confirmation.resolve(jd, job, approval['fingerprint'], approval['confirmation_event_id'])
+            manual_feed.check_material(status, job['mapping'], facts)
     else:
         validate_slice_route(jd, job, status)
     if native or official:
@@ -493,7 +526,10 @@ def submit(pid, jid, execute=False, client_factory=None):
                 original_trays = reported_trays(feeding.effective_status(status, job['mapping'], job.get('sliced_printer_model')))
                 current_trays = reported_trays(feeding.effective_status(current_status, job['mapping'], job.get('sliced_printer_model')))
                 identity_fields = ('tray_type', 'tray_color', 'tray_sub_brands', 'tray_info_idx', 'tray_id_name')
-                if any(original_trays[slot].get(field) != current_trays[slot].get(field)
+                def changed(slot, field):
+                    old, new = original_trays[slot].get(field), current_trays[slot].get(field)
+                    return old != new and (field != 'tray_color' or not materials.same_color(old, new))
+                if any(changed(slot, field)
                        for slot in job["mapping"]["ams_mapping"] for field in identity_fields):
                     raise core.WorkflowError("Loaded filament identity changed while staging; reconcile the queue before proceeding")
                 if core.job_fingerprint(p, jd, job) != approval["fingerprint"]:

@@ -82,7 +82,7 @@ def onboarding_status():
     from . import onboarding
     with ThreadPoolExecutor(max_workers=2) as pool:
         device = pool.submit(bambuddy.device)
-        inventory = pool.submit(bambuddy.inventory)
+        inventory = pool.submit(bambuddy.material_view)
         return onboarding.view(device.result(), inventory.result())
 
 
@@ -168,7 +168,7 @@ def overview():
     from . import onboarding
     projects = core.list_projects()
     with ThreadPoolExecutor(max_workers=2) as pool:
-        a, b = pool.submit(bambuddy.device), pool.submit(bambuddy.inventory)
+        a, b = pool.submit(bambuddy.device), pool.submit(bambuddy.material_view)
         device, inventory = a.result(), b.result()
     counts = {s: sum(p.get("status") == s for p in projects) for s in ("designing", "awaiting_review", "printing", "completed")}
     counts["total"] = len(projects)

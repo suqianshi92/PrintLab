@@ -359,7 +359,7 @@ def capability(pid=None, jid=None):
     """Read-only live capability, optionally constrained to an exact job."""
     from . import linux_studio
     if linux_studio.enabled():
-        message = 'A2L 外挂单卷请在 SSH 对话中由 Agent 使用 studio-bind，确认打印和清板后自动发送。'
+        message = 'A2L 手动供料请在 SSH 对话中由 Agent 使用 studio-bind，确认打印和清板后自动发送。'
         return dict(available=False, setup_supported=False, message=message, blockers=[message],
                     transport='bambu_studio_ssh', agent_command='studio-bind')
     if sys.platform != 'darwin':

@@ -83,7 +83,7 @@ Do not add runtime credentials, private tokens, caches or account data to Git.
 ## Network and agent integration
 
 Use the existing private Docker network and reverse proxy. No application ports
-need publishing to the host when NPM reaches containers directly:
+need publishing to the host when the private proxy reaches containers directly:
 
 - `printlab.home.wt` forwards to `printlab:8018`.
 - `cad.home.wt` forwards to `printlab:3245`.
@@ -93,7 +93,7 @@ need publishing to the host when NPM reaches containers directly:
 The CAD Viewer retains upstream token authentication. Generate a viewer link with
 `cad viewer --json`; for a remote browser replace only the local origin with the
 configured HTTPS origin, preserving the path and token. Do not put bearer links
-in logs or committed configuration. NPM must support the application's streaming
+in logs or committed configuration. The reverse proxy must support the application's streaming
 connections; direct browser viewing is independent of SSH port forwarding.
 
 Codex runs on the SSH host and invokes the image's tools with `docker exec`.
@@ -157,12 +157,13 @@ validation. Installation and smoke tests never send a print or invent physical
 acceptance. The Windows desktop client's inline CAD view and attachment transfer
 remain client-side acceptance steps even when server-side checks pass.
 
-## A2L and external single-spool feeding
+## A2L manual feeding
 
-See [External spool workflow](EXTERNAL_SPOOL.md) for load confirmations, default
-feeding, the pinned read-only Bambuddy status extension and attributed A2L file
-inspector. The external route retains all task approvals and does not enable
-printer control credentials during deployment.
+See [External feeding](EXTERNAL_SPOOL.md) for the manual palette, official
+Studio flushing and changes, the optional legacy spool declaration, the
+read-only Bambuddy status extension and the A2L file inspector. Use
+`feeding_mode=manual` for hand-loaded dry boxes. Keep cloud access and
+per-job approvals. The Studio path needs no printer-control credentials.
 
 The host wrapper forwards `studio-bind`, `submit` and `studio-bridge send` to
 `python3 /home/wt/code/PrintLab/deploy/linux/studio_host.py "$@"`. All other

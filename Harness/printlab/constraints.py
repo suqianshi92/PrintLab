@@ -56,7 +56,7 @@ def current(pid, inventory=None):
             basis = 'official_configuration'
         device[output] = {'value': value, 'basis': basis if value is not None else 'unknown',
                           'source': workspace.DOCUMENTS['device']}
-    inventory = inventory if inventory is not None else bambuddy.inventory()
+    inventory = inventory if inventory is not None else bambuddy.material_view()
     owned = [{key: item.get(key) for key in ('id', 'brand', 'material', 'subtype', 'color_name',
               'rgba', 'material_number', 'storage_location', 'possible_duplicate_ids')}
              for item in inventory.get('items', []) if not item.get('archived_at')]
@@ -68,7 +68,7 @@ def current(pid, inventory=None):
                        'sha256': _hash(owned) if inventory.get('state') == 'online' else None}
     missing = [key for key in ('model', 'nozzle_diameter_mm', 'build_plate', 'printable_area', 'printable_height')
                if device[key]['value'] is None]
-    if inventory.get('state') != 'online':
+    if inventory.get('state') not in ('online', 'manual'):
         missing.append('owned_materials')
     if card.get('verification_status') == 'identity_conflict':
         missing.append('device_identity_conflict')
@@ -117,7 +117,7 @@ def capture(pid, source, expected_sha256, inventory=None):
         facts = current(pid, inventory)
         previous = core.read_json(path, {})
         # An unavailable service cannot erase the last observed inventory snapshot.
-        if facts['material_source']['state'] != 'online' and previous.get('facts'):
+        if facts['material_source']['state'] not in ('online','manual') and previous.get('facts'):
             facts['owned_materials'] = previous['facts']['owned_materials']
             facts['material_source'] = {**previous['facts']['material_source'], 'state': 'last_known'}
         version = previous.get('version', 0) + 1

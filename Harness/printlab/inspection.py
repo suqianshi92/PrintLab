@@ -111,7 +111,7 @@ def inspect(jd, job, *, timeout=90):
         except (ValueError, TypeError, AttributeError) as error:
             raise core.WorkflowError(f'独立离线检查失败：{error}') from None
         return {'ok': True, 'executed': False, 'phase': 'offline_inspection',
-                'inspection': receipt['inspection'], 'receipt': receipt, 'inspector_version': VERSION + ('+printlab-a2l-1' if model == 'a2l' else '')}
+                'inspection': receipt['inspection'], 'receipt': receipt, 'inspector_version': VERSION + ('+printlab-a2l-2' if model == 'a2l' else '')}
 
 
 def self_test():

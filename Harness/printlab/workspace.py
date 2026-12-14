@@ -100,8 +100,8 @@ def update_device(changes, source, expected_sha256):
             if not numbers or any(type(n) not in {int, float} or not math.isfinite(n) or n <= 0 for n in numbers):
                 raise core.WorkflowError(f'{key} requires positive finite millimetres')
         elif key == 'feeding_mode':
-            if value not in {'ams', 'external'}:
-                raise core.WorkflowError('feeding_mode must be ams or external')
+            if value not in {'ams', 'external', 'manual'}:
+                raise core.WorkflowError('feeding_mode must be ams, manual or external')
         elif key == 'ams_count':
             if type(value) is not int or value < 0:
                 raise core.WorkflowError('ams_count requires a nonnegative integer')

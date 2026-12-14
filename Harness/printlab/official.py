@@ -95,20 +95,26 @@ def submit(pid,jid,execute=False,client_factory=None,inspector=None):
         job,approval=core.read_json(jd/'job.json'),core.read_json(jd/'approval.json')
         client=(client_factory or bambuddy.Client)()
         try:
-            bambuddy.preflight(p,jd,job,approval,client,official=True)
+            from . import linux_studio
+            dialog = linux_studio.is_dialog(job)
+            if dialog:
+                # Validate the exact approval before recovery. The live printer,
+                # queue and startup audit are checked once after GUI inspection.
+                bambuddy.validate_approval(p, jd, job, approval)
+            else:
+                bambuddy.preflight(p,jd,job,approval,client,official=True)
             recovery.before_submit(jd,job,approval,client)
             inspected=(inspector or native.run_client)(jd,job,'inspect')
             if not inspected or not inspected.get('ok'):
                 raise core.WorkflowError('Official package failed the independent G-code audit')
             core.write_json(jd/'official-inspection.json', {'at':core.now(),**inspected})
-            from . import linux_studio
-            dialog = linux_studio.is_dialog(job)
             if dialog:
                 linux_studio.verify_before_reserve(pid, jid, job, approval, inspected)
-                if not execute:
-                    return dict(ready=True, executed=False, reserved=False, transport='bambu_studio', job_id=jid)
-            if execute:
+            if dialog or execute:
                 status = bambuddy.preflight(p,jd,job,approval,client,official=True)
+            if dialog and not execute:
+                return dict(ready=True, executed=False, reserved=False, transport='bambu_studio', job_id=jid)
+            if execute:
                 receipt={'job_id':jid,'transport':'bambu_studio','state':'awaiting_ui_send',
                          'created_at':core.now(),'fingerprint':approval['fingerprint'],
                          'artifact_sha256':job['artifact_sha256'],'expected_task_name':jid+'.gcode',
@@ -179,7 +185,7 @@ def profile_title_archive_match(jd, job, receipt, live, client):
         return None
 
 
-def reconcile(pid,jid,client=None):
+def reconcile(pid,jid,client=None, *, record_unmatched=True):
     p,jd=core.project_path(pid),core.job_path(pid,jid)
     job,receipt=core.read_json(jd/'job.json'),core.read_json(jd/'dispatch.json')
     if (receipt.get('job_id')!=jid or receipt.get('transport')!='bambu_studio'
@@ -210,6 +216,9 @@ def reconcile(pid,jid,client=None):
             if core.is_current_attempt(p,job):
                 row=core.read_json(p/'project.json');row.update(status=job['state'],updated_at=core.now())
                 core.write_json(p/'project.json',row)
+        elif not record_unmatched:
+            # Intermediate SSH polls do not need a new job and observation file.
+            return {'job':job,'matching_task':matching,'fresh':fresh,'device_state':live.get('state')}
         observation={'at':core.now(),'matching_task':matching,'fresh':fresh,'device':bambuddy.sanitize_device(live)}
         core.write_json(jd/'official-observation.json',observation)
         job.update(updated_at=core.now(),reconciliation={'state':'current' if fresh and matching else 'unmatched',

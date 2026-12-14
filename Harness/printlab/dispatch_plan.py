@@ -13,7 +13,7 @@ def queue_adapter_issues(model, use_ams):
 
 def plan(*, model=None, feeding='unknown', permission='unknown', keep_cloud=False):
     """Use explicit facts only; presence of an AMS does not select its feeding route."""
-    if feeding not in {'ams', 'external', 'unknown'} or permission not in {'unknown', 'granted', 'declined'}:
+    if feeding not in {'ams', 'external', 'manual', 'unknown'} or permission not in {'unknown', 'granted', 'declined'}:
         raise core.WorkflowError('Invalid route preference')
     source = 'explicit_argument'
     if not model:
@@ -42,9 +42,13 @@ def plan(*, model=None, feeding='unknown', permission='unknown', keep_cloud=Fals
                       reasons=['读取已有记录，补齐机型和本次供料方式；不能把检测到 AMS 当作选用 AMS。'])
         return result
     from . import linux_studio
-    if linux_studio.enabled() and result['model'] == 'A2L' and feeding == 'external':
+    if linux_studio.enabled() and result['model'] == 'A2L' and feeding in {'external', 'manual'}:
         result.update(preferred_route='official_studio', next_step='studio-bind', fallback=[],
-                      reasons=['A2L 外挂单卷由 SSH Agent 绑定官方 Studio 窗口，确认打印和清板后自动发送一次。Bambuddy 只读。'])
+                      reasons=['A2L 手动供料由 SSH Agent 绑定官方 Studio 窗口，确认打印和清板后自动发送一次。Bambuddy 只读。'])
+        return result
+    if feeding == 'manual':
+        result.update(next_step='prepare_studio_fallback', preferred_route='manual_studio',
+                      reasons=['自动手动供料流程仅支持 Linux A2L 官方 Studio。'])
         return result
     issues = queue_adapter_issues(model, feeding == 'ams')
     if issues or permission == 'declined' or keep_cloud:

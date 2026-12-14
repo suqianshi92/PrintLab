@@ -122,3 +122,37 @@ def test_invalid_status_timestamp_never_falls_back_to_recent_ams(value):
 
 def test_device_status_clock_works_without_ams():
     assert 0 <= bambuddy.telemetry_age({'last_print_update': time.time(), 'last_ams_update': 0}) < 1
+
+
+def test_single_nozzle_prepared_review_is_separate_from_dispatch(external, monkeypatch):
+    client, base, directory, _ = external
+    monkeypatch.setenv('PRINTLAB_STUDIO_EXTERNAL', '1')
+    job = core.read_json(directory/'job.json')
+    job.update(mapping=feeding.default_mapping())
+    core.write_json(directory/'job.json', job)
+    prepared.register('P001', 'Jone')
+    base.live.update(nozzles=[dict(nozzle_type='HA00', nozzle_diameter='0.40'),
+                              dict(nozzle_type='', nozzle_diameter='')])
+    info = dict(nozzleDiameters=[.4])
+
+    def check():
+        return prepared.check('P001', 'Jone', client=client,
+                              inspector=lambda *_: dict(ok=True, executed=False, inspection=info))
+
+    assert check()['ready']
+    with pytest.raises(core.WorkflowError):
+        bambuddy.validate_ready(base.live, job['mapping'], printer_model='A2L')
+    info.update(nozzleTypes=['stainless_steel'])
+    assert 'nozzles' in {x['id'] for x in check()['blockers']}
+    assert not client.posts
+
+
+def test_rgb_normalized_with_alpha_preserved(external):
+    from printlab import materials
+    assert materials.same_color('#abcdef', 'ABCDEFFF')
+    assert not materials.same_color('ABCDEF00', 'ABCDEF')
+    assert not materials.same_color('abcd', 'abcd')
+    assert not materials.same_color(None, None)
+    saved = feeding.confirm(dict(loaded=True, name='Demo', material='PETG', color='#abcDEF',
+                                 profile_id='GFG00'), 'test', feeding.current()['sha256'])
+    assert saved['record']['color'] == 'ABCDEFFF'

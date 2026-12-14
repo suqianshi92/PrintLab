@@ -62,7 +62,9 @@ def inspect(path: Path, filament_count: int | None = None) -> dict:
         raise core.WorkflowError('Invalid Bambu Studio project 3MF') from exc
 
 
-def export(pid, revision, machine, process, filaments, bed_type):
+def export(pid, revision, machine, process, filaments, bed_type, *, colors=None, standby=False):
+    from . import manual_feed
+    filaments, colors = manual_feed.palette(filaments, colors, standby)
     p = core.project_path(pid)
     revision = revision or core.read_json(p / 'project.json').get('current_revision')
     if not revision or not filaments:
@@ -78,7 +80,7 @@ def export(pid, revision, machine, process, filaments, bed_type):
     if source.is_file():
         source_info = three_mf.inspect(source, len(filaments))
     else:
-        if len(filaments) != 1:
+        if len(filaments) != 1 and not colors:
             raise core.WorkflowError('Multiple materials require a reviewed multipart 3MF with explicit assignments')
         source = out_dir / 'model.stl'
         source_info = {'kind': 'verified_single_material_stl', 'filament_count': 1,
@@ -115,6 +117,10 @@ def export(pid, revision, machine, process, filaments, bed_type):
                 selected_process = Path(tmp) / 'process.json'
                 data = core.read_json(profiles[1])
                 data['curr_bed_type'] = bed_type
+                if colors:
+                    if machine_profiles.model_id(target_model) != 'A2L':
+                        raise core.WorkflowError('手动供料调色板仅适用于 A2L')
+                    data.update(filament_colour=colors, filament_map=['1']*len(colors))
                 core.write_json(selected_process, data)
                 command = [str(slicer), '--load-settings', ';'.join(map(str, [profiles[0], selected_process])),
                            '--load-filaments', ';'.join(map(str, profiles[2:])),
@@ -123,6 +129,13 @@ def export(pid, revision, machine, process, filaments, bed_type):
             if run.returncode or not temporary.is_file():
                 raise core.WorkflowError('Bambu Studio could not export the full project')
             result = inspect(temporary, len(filaments))
+            if colors:
+                with zipfile.ZipFile(temporary) as archive:
+                    settings = json.loads(archive.read('Metadata/project_settings.config'))
+                if settings.get('filament_colour') != colors:
+                    raise core.WorkflowError('Studio 导出时未保留项目配色')
+                result['colors'] = colors
+                result['flush_volumes_matrix'] = settings.get('flush_volumes_matrix')
             if machine_profiles.model_id(result['printer_model']) != machine_profiles.model_id(target_model):
                 raise core.WorkflowError('Bambu Studio changed the selected printer model')
             if result['bed_type'] != bed_type:

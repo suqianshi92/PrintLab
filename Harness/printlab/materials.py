@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import math
+import re
 
 PUBLIC_FIELDS = {
     "id", "name", "brand", "material", "subtype", "color_name", "rgba", "label_weight",
@@ -22,6 +23,19 @@ def number(value):
 
 def text(value):
     return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def rgba(value):
+    """The slicer emits RGB, while device and inventory records usually emit RGBA."""
+    value = (text(value) or '').removeprefix('#').upper()
+    if re.fullmatch('[0-9A-F]{6}(?:[0-9A-F]{2})?', value):
+        return value + 'FF' if len(value) == 6 else value
+    return None
+
+
+def same_color(first, second):
+    color = rgba(first)
+    return color is not None and color == rgba(second)
 
 
 def english_label(item):
@@ -68,7 +82,7 @@ def inventory_items(rows, baseline=None):
             for other in rows:
                 raw_rgba = (text(raw.get("rgba")) or "").lstrip("#").upper()
                 other_rgba = (text(other.get("rgba")) or "").lstrip("#").upper()
-                if raw_rgba and other_rgba and raw_rgba != other_rgba:
+                if raw_rgba and other_rgba and not same_color(raw_rgba, other_rgba):
                     continue
                 if (other.get("id") != raw.get("id") and other.get("data_origin") == "manual"
                     and (other.get("brand"), other.get("material"), other.get("subtype")) ==
@@ -148,7 +162,7 @@ def slot_overview(status, assignments=(), inventory_rows=(), observed_at=None, n
                            str(spool.get("material", "")).upper() == str(tray["tray_type"]).upper())
             color = text(tray.get("tray_color"))
             spool_color = text(spool.get("rgba"))
-            if matched and (not spool_color or not color or spool_color.lstrip("#").upper() != color.lstrip("#").upper()):
+            if matched and not same_color(spool_color, color):
                 matched = False
             live_family = text(tray.get("tray_sub_brands")) or text(tray.get("tray_type"))
             if matched:

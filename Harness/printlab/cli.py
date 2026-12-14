@@ -159,6 +159,8 @@ def parser():
     ep.add_argument("--machine", required=True)
     ep.add_argument("--process", required=True)
     ep.add_argument("--filament", action="append", required=True)
+    ep.add_argument("--color", action="append", help="Studio RGB swatch in project order, repeat as needed")
+    ep.add_argument("--standby", action="store_true", help="Append saved swatches matching this preset, without assigning them to the print")
     ep.add_argument("--bed-type", type=machine_profiles.bed_type, choices=machine_profiles.STUDIO_BEDS,
                     help="Defaults to the confirmed A2L plate")
     ip = sub.add_parser("inspect-project", help="Verify a full editable 3MF; reject geometry-only and sliced packages")
@@ -219,10 +221,11 @@ def parser():
     r.add_argument("project")
     r.add_argument("job")
     sub.add_parser("status")
-    sub.add_parser("materials", help="Read shared live filament quantities; never resets the full-spool baseline")
+    sub.add_parser("materials", help="Read Studio swatches or the inventory ledger").add_argument(
+        "--ledger", action="store_true", help="Read the optional Bambuddy ledger even in manual mode")
     route = sub.add_parser('dispatch-plan', help='Read-only route advice before configuring permissions; never sends')
     route.add_argument('--model', help='Actual printer model; defaults to saved device card')
-    route.add_argument('--feeding', choices=['ams', 'external', 'unknown'], default='unknown')
+    route.add_argument('--feeding', choices=['ams', 'external', 'manual', 'unknown'], default='unknown')
     route.add_argument('--bambuddy-permission', choices=['unknown', 'granted', 'declined'], default='unknown')
     route.add_argument('--keep-cloud', action='store_true', help='User explicitly wants to preserve cloud functions')
     external = sub.add_parser('external-spool', help='Read/confirm/unload the actual external spool; never operates a device')
@@ -342,7 +345,7 @@ def main(argv=None):
         elif a.command == 'onboarding':
             from . import onboarding
             if a.onboarding_command == 'status':
-                result = onboarding.view(bambuddy.device(), bambuddy.inventory()) if a.refresh else onboarding.view()
+                result = onboarding.view(bambuddy.device(), bambuddy.material_view()) if a.refresh else onboarding.view()
             elif a.onboarding_command == 'discover':
                 result = onboarding.discover()
             elif a.onboarding_command == 'adopt-device':
@@ -397,7 +400,8 @@ def main(argv=None):
             result = core.build(a.project, a.revision, a.engine)
         elif a.command == "export-project":
             from . import project3mf
-            result = project3mf.export(a.project, a.revision, a.machine, a.process, a.filament, a.bed_type)
+            result = project3mf.export(a.project, a.revision, a.machine, a.process, a.filament, a.bed_type,
+                                       colors=a.color, standby=a.standby)
         elif a.command == "inspect-project":
             from . import project3mf
             result = project3mf.inspect(Path(a.path))
@@ -470,7 +474,7 @@ def main(argv=None):
         elif a.command == "status":
             result = {"device": bambuddy.device(), "projects": core.list_projects()}
         elif a.command == "materials":
-            result = bambuddy.inventory()
+            result = bambuddy.inventory() if a.ledger else bambuddy.material_view()
         elif a.command == 'external-spool':
             from . import feeding
             if a.file:

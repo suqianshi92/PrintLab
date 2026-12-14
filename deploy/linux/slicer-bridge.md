@@ -85,3 +85,13 @@ Deployment acceptance additionally requires real CLI help, a model information
 query, a real slice from resolved official profiles, output archive inspection,
 and checking that the desktop's logged-in UI still works. None of these sends a
 print job.
+
+For a Studio image upgrade, test the real embedded login form in an isolated
+container without account/device credentials: enter synthetic phone/password
+text, verify its rendered appearance, and clear it without submitting. Preserve
+the production session and verify an ordinary embedded input there as well.
+Access Selkies over HTTPS; current WebCodecs-based clients require a secure
+context. New Selkies versions accept the existing `x264enc` setting as an alias
+for `h264enc`; retain the CPU lock and WebKit/X11 settings unless separately
+verified. Update the official profile snapshot and pinned engine hash together,
+then repeat offline acceptance through the production bridge.

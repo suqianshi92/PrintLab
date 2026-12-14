@@ -1,7 +1,8 @@
-"""Official A2L single-spool send through an already reviewed Linux Studio dialog."""
+"""Official A2L external send through an already reviewed Linux Studio dialog."""
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -13,7 +14,8 @@ import zipfile
 
 import httpx
 
-from . import bambuddy, confirmation, core, feeding, ingest, inspection, machine_profiles, slicer_guard
+from .machine_profiles import measurement as number
+from . import bambuddy, confirmation, core, feeding, ingest, inspection, machine_profiles, manual_feed, materials, slicer_guard
 
 
 def enabled():
@@ -46,95 +48,208 @@ def selected_bed(requested):
     return bed
 
 
-def validate_artifact(jd, job):
+def validate_binding(job):
     m = job['mapping']
     proof = m['studio_dialog']
     bed = selected_bed(job.get('requested_bed_type'))
-    require(proof.get('bed_type') == job.get('curr_bed_type') == job.get('requested_bed_type') == bed,
+    require(all(machine_profiles.bed_type(v) == bed for v in
+                (proof.get('bed_type'), job.get('curr_bed_type'), job.get('requested_bed_type'))),
             'Studio 窗口板型与登记任务不一致，请重新绑定当前切片')
     require(m.get('transport') == 'bambu_studio' and feeding.is_external(m)
-            and job['sliced_printer_model'] == 'Bambu Lab A2L' and job['plate'] == 1
+            and machine_profiles.model_id(job['sliced_printer_model']) == 'A2L' and job['plate'] == 1
             and job['artifact'] == 'studio.gcode' and job['artifact_sha256'] == proof['gcode_sha256']
             and job['input_hashes'] == {'Input/project.3mf': proof['source_sha256']},
             'Studio 任务必须绑定单盘 A2L、外挂单卷和实际切片')
-    require(core.digest(core.safe_path(jd, job['artifact'])) == proof['gcode_sha256']
-            and core.digest(core.safe_path(jd, 'Input/project.3mf')) == proof['source_sha256'],
-            'Studio 工程或切片已变化')
 
 
-def read_slice(jd, job):
-    validate_artifact(jd, job)
-    proof = job['mapping']['studio_dialog']
-    spool = feeding.bound_record(job['mapping'], job['printer_id'], 'A2L')
-    with zipfile.ZipFile(jd/'Input/project.3mf') as z:
-        settings = json.loads(z.read('Metadata/project_settings.config'))
-    text = (jd/'studio.gcode').read_text()
-    header = text.split('; CONFIG_BLOCK_END', 1)[0]
-    fields = dict(re.findall(r'^; (\w+) = (.*)$', header, re.M))
-    required = dict(printer_model='Bambu Lab A2L', curr_bed_type=job['requested_bed_type'],
-                    physical_extruder_map=['0'], filament_map=['1'], nozzle_diameter=['0.4'],
-                    filament_type=[spool['material']], filament_ids=[spool['profile_id']])
+def dialog_identity(proof):
+    # Only presentation changes when Studio rounds the counters. Keep legacy
+    # approvals intact by filtering only during comparison, never on disk.
+    return {k: v for k, v in proof.items() if k not in ('duration', 'display_duration', 'weight')}
+
+
+def matches_dialog(current, saved):
+    actual = dialog_identity(current)
+    if 'manual_multi' not in saved and 'ext_count' not in saved and actual.get('manual_multi') is False and actual.get('ext_count') == 1:
+        # Pre-upgrade approvals could only describe a single Ext tile.
+        del actual['manual_multi'], actual['ext_count']
+    return actual == dialog_identity(saved)
+
+
+def seconds(value):
+    match = re.fullmatch(r'\s*(?:(\d+)\s*d\s*)?(?:(\d+)\s*h\s*)?(?:(\d+)\s*m\s*)?(?:(\d+)\s*s\s*)?',
+                         value or '', re.I)
+    if match and any(match.groups()):
+        return sum(int(n or 0)*scale for n, scale in zip(match.groups(), (86400, 3600, 60, 1)))
+
+
+def slice_estimates(header):
+    time_field = re.search(r'total estimated time:[ \t]*(.+)$', header, re.M | re.I)
+    duration = seconds(time_field[1]) if time_field else None
+    weight = round(sum(manual_feed.weights(header)), 3)
+    require(duration and weight and math.isfinite(weight), '刀路缺少有效的预计时长或用量')
+    return dict(prediction_seconds=duration, weight_grams=weight, kind='slicer_estimate', source='Studio G-code')
+
+
+def check_display(proof, estimates):
+    """Optional visual cross-check. A whole displayed minute/gram can be lost to formatting."""
+    duration = seconds(proof.get('display_duration') or proof.get('duration'))
+    weight = re.fullmatch(r'(\d+(?:[.,]\d+)?)\s*g', proof.get('weight') or '', re.I)
+    if duration is not None:
+        require(abs(duration - estimates['prediction_seconds']) <= 60, '窗口预计时长与刀路相差超过一分钟，请核对任务')
+    if weight:
+        require(abs(float(weight[1].replace(',', '.')) - estimates['weight_grams']) <= 1,
+                '窗口预计用量与刀路相差超过一克，请核对任务')
+
+
+def manual_slice(settings, fields, text, job, binding):
+    mapping = job['mapping']
+    expected = manual_feed.mapping_for(settings, text)
+    if binding:
+        mapping.update(expected)
+        job['sliced_filament_types'] = expected['filament_types']
+    else:
+        require(all(mapping.get(k) == v for k,v in expected.items()), '手动换料计划与已核验刀路不一致')
+    manual_feed.validate(mapping, job['sliced_printer_model'])
+    ids = expected['project_filament_ids']
+    proof = mapping['studio_dialog']
+    require(proof.get('manual_multi') is (len(ids)>1) and proof.get('ext_count') == len(ids),
+            '请按实际用色数核对 Ext 映射，仅多色任务勾选“外挂料多色打印”')
+    for key, normalize, sep in [('filament_type', lambda x: x.strip().upper(), ';'),
+                                ('filament_ids', str, ';'), ('filament_colour', materials.rgba, ';'),
+                                ('filament_map', number, ',')]:
+        actual = fields.get(key, '').split(sep)
+        values = settings.get(key, [])
+        require(all(i <= len(actual) and i <= len(values) and normalize(actual[i-1]) == normalize(values[i-1])
+                    for i in ids), '工程与实际切片不符 '+key)
+    require(all(str(settings['filament_map'][i-1]) == '1' for i in ids), '手动换料必须使用同一喷嘴')
     if job['requested_bed_type'] == 'Supertack Plate':
         for key in ('supertack_plate_temp_initial_layer', 'supertack_plate_temp'):
-            value = fields.get(key, '')
-            require(value.isdecimal() and int(value) > 0 and settings.get(key) == [value],
-                    '增稳低温板温度缺失或与工程不符 '+key)
-    for key, value in required.items():
-        require(settings.get(key) == value and fields.get(key) == (value[0] if isinstance(value, list) else value),
-                '工程、外挂料与实际切片不符 '+key)
+            values = settings.get(key, [])
+            actual = fields.get(key, '').split(',')
+            require(all(i <= len(values) and i <= len(actual) and number(actual[i-1]) == number(values[i-1])
+                        and (number(actual[i-1]) or 0) > 0 for i in ids), '增稳低温板温度与工程不符 '+key)
+    if len(ids)>1:
+        matrix = [number(x) for x in fields.get('flush_volumes_matrix', '').split(',')]
+        saved = [number(x) for x in settings.get('flush_volumes_matrix', [])]
+        n = len(settings['filament_type'])
+        require(len(matrix) == n*n and all(v is not None and v >= 0 for v in matrix)
+                and saved == matrix, '冲刷矩阵缺失或与工程不一致，请在 Studio 重新计算并保存')
+        for key in ('flush_multiplier', 'flush_multiplier_fast'):
+            if key in settings:
+                require([number(x) for x in settings[key]] == [number(x) for x in fields.get(key,'').split(',')],
+                        '冲刷倍率与工程不符 '+key)
+
+
+def read_slice(jd, job, *, binding=False):
+    validate_binding(job)
+    # Check the same bytes that are audited, without re-opening the toolpath.
+    data = core.safe_path(jd, 'studio.gcode').read_bytes()
+    project = core.safe_path(jd, 'Input/project.3mf')
+    require(hashlib.sha256(data).hexdigest() == job['artifact_sha256']
+            and core.digest(project) == job['input_hashes']['Input/project.3mf'], 'Studio 工程或切片已变化')
+    with zipfile.ZipFile(project) as z:
+        settings = json.loads(z.read('Metadata/project_settings.config'))
+    text = data.decode('utf-8')
+    header = text.split('; CONFIG_BLOCK_END', 1)[0]
+    fields = dict(re.findall(r'^; (\w+) = (.*)$', header, re.M))
+    bed = machine_profiles.bed_type(job['requested_bed_type'])
+    for key, expected, normalize in [('printer_model', 'A2L', machine_profiles.model_id),
+                                     ('curr_bed_type', bed, machine_profiles.bed_type)]:
+        require(normalize(settings.get(key)) == normalize(fields.get(key)) == expected,
+                '工程与实际切片不符 '+key)
+
+    def single_value(key, normalize=str):
+        values = settings.get(key)
+        require(isinstance(values, list) and len(values) == 1 and key in fields
+                and normalize(values[0]) == normalize(fields[key]), '工程与实际切片不符 '+key)
+        return normalize(values[0])
+
+    require(single_value('physical_extruder_map') == '0'
+            and single_value('nozzle_diameter', number) == 0.4, '需要 0.4 mm 单喷嘴刀路')
+    if manual_feed.manual(job['mapping']):
+        manual_slice(settings, fields, text, job, binding)
+    else:
+        require(single_value('filament_map') == '1', '需要单卷映射')
+        spool = feeding.bound_record(job['mapping'], job['printer_id'], 'A2L')
+        require(single_value('filament_type', lambda v: str(v).strip().upper()) == spool['material']
+                and single_value('filament_ids') == spool['profile_id'], '外挂料与实际切片不符')
+        require(single_value('filament_colour', materials.rgba) == spool['color'], '外挂料颜色与实际切片不符')
+        if bed == 'Supertack Plate':
+            for key in ('supertack_plate_temp_initial_layer', 'supertack_plate_temp'):
+                require((single_value(key, number) or 0) > 0, '增稳低温板温度缺失或与工程不符 '+key)
     for key in slicer_guard.FIELDS:
         require(key in settings and fields.get(key) == json.dumps(settings[key], ensure_ascii=False)[1:-1],
                 '切片模板与保存工程不一致 '+key)
-    color = fields.get('filament_colour', '')
-    rgba = color.lstrip('#').upper()
-    require(settings.get('filament_colour') == [color]
-            and (rgba+'FF' if len(rgba) == 6 else rgba) == spool['color'], '外挂料颜色与实际切片不符')
-    duration = re.search(r'total estimated time: ([0-9dhms ]+)$', header, re.M)
-    weight = re.search(r'^; total filament weight \[g\] : ([0-9.]+)$', header, re.M)
-    require(duration and weight and duration[1].replace(' ', '') == proof['duration']
-            and float(weight[1]) == float(proof['weight'].split()[0]) > 0, '窗口用量或时间与实际切片不一致')
-    seconds = sum(int(n)*{'d':86400, 'h':3600, 'm':60, 's':1}[u]
-                  for n, u in re.findall(r'(\d+)([dhms])', proof['duration']))
-    return text, settings, dict(prediction_seconds=seconds, weight_grams=float(weight[1]),
-                                kind='slicer_estimate', source='Studio G-code')
+    return text, settings, slice_estimates(header)
 
 
-def audit(jd, job):
-    text, settings, estimates = read_slice(jd, job)
-    require(estimates == job.get('estimates') and job['curr_bed_type'] == settings['curr_bed_type'],
-            'Studio 用量、时间或板型已变化')
-    result = slicer_guard.audit(text, settings)
+def audit(jd, job, *, binding=False):
+    text, settings, estimates = read_slice(jd, job, binding=binding)
+    if binding:
+        job['estimates'] = estimates
+    else:
+        require(all((job.get('estimates') or {}).get(k) == estimates[k]
+                    for k in ('prediction_seconds', 'weight_grams')), '登记的切片预计用量或时长已变化')
+    if manual_feed.manual(job['mapping']):
+        result = slicer_guard.audit(text, settings, job['mapping']['project_filament_ids'])
+    else:
+        result = slicer_guard.audit(text, settings)
     require(result['ok'], 'Studio 启动检查未通过 '+', '.join(result['issues']))
     return result
 
 
 def fresh_status(client, job):
-    deadline = time.monotonic()+70
-    while True:
-        status = client.get(f"printers/{job['printer_id']}/status")
+    printer_id = job['printer_id']
+    path = f'printers/{printer_id}/status'
+    status = client.get(path)
+    age = bambuddy.telemetry_age(status)
+    if not status.get('connected') or age is None or age <= 30 or status.get('state') not in ('IDLE', 'FINISH'):
+        return status
+    # Idle machines can be quiet for minutes. Ask for one telemetry report
+    # using the read credential. validate_ready still requires a fresh stamp.
+    if not hasattr(client, 'request_status'):
+        return status
+    try:
+        client.request_status(printer_id)
+    except httpx.HTTPError:
+        return client.get(path)
+    for _ in range(10):
+        time.sleep(0.5)
+        status = client.get(path)
         age = bambuddy.telemetry_age(status)
-        if not status.get('connected') or age is None or age <= 30 or time.monotonic() >= deadline:
-            return status
-        time.sleep(2)  # Wait for passive telemetry, never send a refresh or printer command.
+        if not status.get('connected') or age is None or age <= 30:
+            break
+    return status
 
 
-def validate_device(client, job, status):
+def validate_device(device, job, status):
     proof = job['mapping']['studio_dialog']
     require(status.get('id') == job['printer_id'] and status.get('last_print_update'),
             '缺少目标设备的实时状态')
     temps = status.get('temperatures', {})
-    require(temps.get('bed_target') == 0 and temps.get('nozzle_target') == 0, '设备仍在加热或状态不明')
-    device = client.get(f"printers/{job['printer_id']}")
+    require(number(temps.get('bed_target')) == 0 and number(temps.get('nozzle_target')) == 0, '设备仍在加热或状态不明')
     serial = device.get('serial_number')
     require(serial and hashlib.sha256(serial.encode()).hexdigest() == proof['device_sha256'],
             'Studio 选中设备与已登记打印机不一致')
-    nozzles = [n.get('nozzle_diameter') for n in status.get('nozzles', []) if n.get('nozzle_diameter')]
-    require(nozzles == ['0.4'] and status.get('ams') == [], '需要 A2L 0.4 mm 单喷嘴且未接入 AMS')
+    nozzles = machine_profiles.active_nozzles(status, 'A2L')
+    require(len(nozzles) == 1 and number(nozzles[0].get('nozzle_diameter')) == 0.4 and status.get('ams') == [], '需要 A2L 0.4 mm 单喷嘴且未接入 AMS')
     require(not matches_name(status, proof['title']), '设备已有同名任务，请给新工程使用唯一名称以便对账')
 
 
 def matches_name(status, title):
-    return Path(str(status.get('current_print') or '')).name in {title, title+'.gcode', title+'.gcode.3mf'}
+    name = Path(str(status.get('current_print') or '')).name
+    return name in {title, title+'.3mf', title+'.gcode', title+'.gcode.3mf'}
+
+
+def verify_inspection(report, mapping):
+    info = report['inspection']
+    positions = sorted(i-1 for i in mapping.get('project_filament_ids', [1]))
+    indices = info.get('filamentNozzleIndices') or []
+    require(report.get('ok') is True and report.get('executed') is False
+            and info.get('usedFilamentPositions') == positions
+            and all(0 <= i < len(indices) and indices[i] == 0 for i in positions),
+            '独立检查识别的耗材或喷嘴与刀路不符')
 
 
 def bind(pid, filename, bed_type, check_only=False):
@@ -150,12 +265,16 @@ def bind(pid, filename, bed_type, check_only=False):
         core.validate_build_lineage(p, rev, manifest)
         ingest.require_preview(p, rev)
         source = core.safe_path(p, str(Path(filename).relative_to(p)) if Path(filename).is_absolute() else filename)
-        require(source.parent == p/'Print'/rev and source.stem.startswith(f'{pid}-{rev}-'),
-                '需要当前 Print/版本/项目号-版本-名称.3mf')
+        require(source.parent == p/'Print'/rev and source.suffix.lower() == '.3mf',
+                '需要当前 Print/版本/ 目录内的 3MF 工程')
         bed_type = selected_bed(bed_type)
-        mapping = feeding.default_mapping()
-        require(mapping and enabled(), '请检查 A2L 外挂单卷登记及 Linux Studio 设置')
-        proof = bridge('snapshot')['dialog']
+        manual = manual_feed.enabled()
+        mapping = dict(feeding_mode='manual', use_ams=False) if manual else feeding.default_mapping()
+        require(mapping and enabled(), '请检查设备供料模式及 Linux Studio 设置')
+        snapshot = bridge('snapshot')['dialog']
+        proof = dialog_identity(snapshot)
+        if not manual:
+            require(not proof.get('manual_multi') and proof.get('ext_count',1)==1, '旧单卷任务不允许多色映射')
         require(proof.get('bed_type') == bed_type, f'Studio 最终窗口未选中 {bed_type}，请核对板型并重新切片')
         require(proof['source'] == str(source) and proof['source_sha256'] == core.digest(source)
                 and proof['title'] == source.stem, 'Studio 当前窗口与指定工程不一致')
@@ -169,33 +288,34 @@ def bind(pid, filename, bed_type, check_only=False):
                    printer_id=cfg['printer_id'], bambuddy_url=cfg['bambuddy_url'], profile_hashes={},
                    input_hashes={'Input/project.3mf':proof['source_sha256']}, artifact='studio.gcode',
                    artifact_sha256=proof['gcode_sha256'], requested_bed_type=bed_type, curr_bed_type=bed_type,
-                   sliced_printer_model='Bambu Lab A2L', sliced_filament_types=mapping['filament_types'])
-        require(not core.print_configuration_issues(job), '打印配置不完整或已变化')
+                   sliced_printer_model='Bambu Lab A2L', sliced_filament_types=mapping.get('filament_types', []))
         bambuddy.ensure_no_active_dispatches(jd)
         with tempfile.TemporaryDirectory(dir=os.environ['PRINTLAB_STUDIO_SESSION']) as temp:
             stage = Path(temp)
             (stage/'Input').mkdir()
             shutil.copyfile(source, stage/'Input/project.3mf')
             shutil.copyfile(stage.parent/'studio.gcode', stage/'studio.gcode')
-            job['estimates'] = read_slice(stage, job)[2]
-            job['startup_audit'] = audit(stage, job)
+            job['startup_audit'] = audit(stage, job, binding=True)
+            require(not core.print_configuration_issues(job), '打印配置不完整或已变化')
+            check_display(snapshot, job['estimates'])
             report = inspection.inspect(stage, job)
-            require(report['ok'] and report['inspection']['usedFilamentPositions'] == [0]
-                    and report['inspection']['filamentNozzleIndices'] == [0], '独立切片检查未通过')
+            verify_inspection(report, mapping)
             client = bambuddy.Client()
             try:
                 status = fresh_status(client, job)
-                bambuddy.verify_machine_identity(client, job)
-                validate_device(client, job, status)
+                device = bambuddy.verify_machine_identity(client, job)
+                validate_device(device, job, status)
                 # FINISH is eligible for review only. Actual dispatch requires fresh clear-plate evidence.
                 bambuddy.validate_ready(status, mapping, cleared_finished=True, printer_model='A2L')
                 bambuddy.validate_native_filaments(status, mapping)
+                details = (dict(manual_plan=manual_feed.summary(mapping['manual_plan']), **manual_feed.advice(status, mapping))
+                           if manual else {})
                 require(not any(x.get('status') in ('pending', 'printing') for x in client.get('queue/')),
                         '队列中有其他任务')
             finally:
                 client.close()
             fingerprint = core.job_fingerprint(p, stage, job)
-            require(bridge('check')['dialog'] == proof, 'Studio 窗口在检查期间发生变化')
+            require(dialog_identity(bridge('check')['dialog']) == proof, 'Studio 窗口在检查期间发生变化')
             if not check_only:
                 if jd.exists():
                     old = core.read_json(jd/'job.json')
@@ -211,7 +331,7 @@ def bind(pid, filename, bed_type, check_only=False):
                     project.update(current_job_id=jid, status='awaiting_approval', updated_at=core.now())
                     core.write_json(p/'project.json', project)
         return dict(job_id=jid, task=proof['title'], bed_type=bed_type, estimates=job['estimates'], check_only=check_only,
-                    transport='bambu_studio', registered=not check_only, executed=False, sha256=job['artifact_sha256'])
+                    transport='bambu_studio', registered=not check_only, executed=False, sha256=job['artifact_sha256'], **details)
 
 
 def verify_before_reserve(pid, jid, job, approval, report):
@@ -223,11 +343,11 @@ def verify_before_reserve(pid, jid, job, approval, report):
     require(core.is_current_attempt(core.project_path(pid), job), '请使用当前打印任务')
     event = approval.get('confirmation_event_id')
     require(event, '需要本次打印和清板的对话确认记录')
-    confirmation.approval_facts(pid, jid, event)
-    info = report['inspection']
-    require(info['usedFilamentPositions'] == [0] and info['filamentNozzleIndices'] == [0]
-            and report.get('executed') is False, '独立切片检查不符合单卷要求')
-    require(bridge('check')['dialog'] == job['mapping']['studio_dialog'],
+    confirmation.require_facts(jd, job, approval['fingerprint'], event)
+    verify_inspection(report, job['mapping'])
+    current = bridge('check')['dialog']
+    check_display(current, job['estimates'])
+    require(matches_dialog(current, job['mapping']['studio_dialog']),
             '任务、窗口、设备、选项或切片已变化，未发送')
 
 
@@ -252,10 +372,23 @@ def send(jd, job, receipt, client):
     receipt.update(command_sent=True, state='ui_sent', clicked_at=stamp)
     core.write_json(jd/'dispatch.json', receipt)
     result.update(executed=True, clicked_send_once=True)
-    for delay in (0, 2, 3, 5):
-        time.sleep(delay)
+    # This window starts after the click. send_deadline only limits when
+    # the UI may click. Never repeat the click, even on a telemetry timeout.
+    started = time.monotonic()
+    for offset in range(0, 61, 2):
+        remaining = started + offset - time.monotonic()
+        if remaining > 0:
+            time.sleep(remaining)
+        elif offset and remaining <= -2:
+            continue  # Slow GET: skip missed ticks rather than issuing a burst.
         try:
-            observation = official.reconcile(pid, jid, client=client)
+            observation = official.reconcile(pid, jid, client=client, record_unmatched=offset in (0, 60))
+        except httpx.TransportError:
+            continue
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code >= 500:
+                continue
+            break
         except (OSError, ValueError, KeyError, httpx.HTTPError):
             break
         if observation['fresh'] and observation['matching_task']:

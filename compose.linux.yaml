@@ -19,7 +19,7 @@ services:
       PRINTLAB_STUDIO_EXTERNAL: "1"
       PRINTLAB_SLICER_URL: http://bambustudio:8790
       PRINTLAB_SLICER_TOKEN_FILE: /data/printlab/workspace/Runtime/private/slicer.token
-      PRINTLAB_SLICER_ENGINE_SHA256: d267ad0b4589c46cb18f49e2414f87a529b446dc992cb6ab8a728fe43f549eb8
+      PRINTLAB_SLICER_ENGINE_SHA256: 4062fbda07c80e3c4c86c91f01325edb3fec83b8c62bab0c8a33b489ab2c8647
       CAD_STATE_DIR: /data/printlab/workspace/Runtime/cad
       CAD_LAUNCHER_DIR: /data/printlab/workspace/Runtime/bin
       CAD_CACHE_DIR: /data/printlab/cache/cad
@@ -49,6 +49,7 @@ services:
       PUID: "1000"
       PGID: "1000"
       PORT: "8000"
+      PRINTLAB_BAMBUDDY_MONITOR_ONLY: "1"
     volumes:
       - /data/printlab/bambuddy/data:/app/data
       - /data/printlab/bambuddy/logs:/app/logs
@@ -73,6 +74,8 @@ services:
       CUSTOM_USER: suqianshi
       PASSWORD: ${BAMBUSTUDIO_PASSWORD:?Preserve the existing Bambu Studio password}
       TITLE: Bambu Studio
+      DARK_MODE: "true"
+      GTK_THEME: Adwaita:dark
       LC_ALL: zh_CN.UTF-8
       FILE_MANAGER_PATH: /data/printlab/workspace/Project
       MAX_RES: 3840x2160
